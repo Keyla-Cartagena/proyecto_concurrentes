@@ -40,7 +40,28 @@ tests/       pruebas automáticas
 
 ## Cómo ejecutar
 
-Las instrucciones de cada versión se agregan a medida que se implementan.
+Todos los comandos se ejecutan desde la carpeta raíz del proyecto.
+
+### Generar partículas
+
+```
+python -m data.generador --dist uniforme --n 20000
+python -m data.generador --dist dos_cumulos --n 200000 --semilla 7
+python -m data.generador --dist concentrado --n 50000 --salida mi_archivo.txt
+```
+
+Distribuciones: `uniforme` (desarrollo), `dos_cumulos`, `concentrado` y `plummer`
+(las tres últimas desbalancean el trabajo, como la distribución de la demo).
+Por defecto el archivo queda en `data/generated/<dist>_<n>.txt`, que no se sube
+al repositorio porque se regenera igual con la misma semilla.
+
+### Pruebas
+
+```
+python -m pytest -v
+```
+
+Las instrucciones de cada versión paralela se agregan a medida que se implementan.
 
 ## Verificación
 
