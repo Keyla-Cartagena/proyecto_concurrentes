@@ -1,0 +1,29 @@
+# Binarios de C / MPI / CUDA
+*.o
+*.out
+*.exe
+bin/
+build/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+
+# Datos generados (se regeneran con semilla fija; no se suben)
+data/generated/
+*.bin
+
+# Resultados crudos grandes (los CSV de benchmarks sí se suben)
+results/raw/
+
+# Editores y sistema
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Checkpoints de Jupyter
+.ipynb_checkpoints/
