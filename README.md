@@ -55,6 +55,18 @@ Distribuciones: `uniforme` (desarrollo), `dos_cumulos`, `concentrado` y `plummer
 Por defecto el archivo queda en `data/generated/<dist>_<n>.txt`, que no se sube
 al repositorio porque se regenera igual con la misma semilla.
 
+### Suma directa y verificación
+
+```
+python -m reference.directa data/generated/uniforme_5000.txt --salida acc_directa.txt
+python -m reference.verificar data/generated/uniforme_5000.txt acc_version.txt --tol-p99 0.01
+python -m reference.verificar particulas.txt acc_paralela.txt --referencia acc_secuencial.txt
+```
+
+`verificar` reporta el error relativo mediano, el percentil 99 y el máximo de
+cada partícula frente a la suma directa (o frente a otro archivo con
+`--referencia`), y termina con código 1 si el p99 supera `--tol-p99`.
+
 ### Pruebas
 
 ```
