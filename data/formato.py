@@ -45,6 +45,24 @@ def leer_particulas(ruta):
     return pos, vel, masa
 
 
+def escribir_aceleraciones(ruta, acc):
+    """Guarda las aceleraciones: N filas y 3 columnas (ax ay az), en el mismo
+    orden que las partículas del archivo de entrada. Todas las versiones
+    escriben este formato para poder compararlas con un solo script."""
+    acc = np.asarray(acc, dtype=np.float64)
+    if acc.ndim != 2 or acc.shape[1] != 3:
+        raise ValueError("acc debe tener forma (N, 3)")
+    np.savetxt(ruta, acc, fmt="%.17g")
+
+
+def leer_aceleraciones(ruta):
+    """Lee un archivo de aceleraciones (N, 3)."""
+    acc = np.loadtxt(ruta, dtype=np.float64, ndmin=2)
+    if acc.shape[1] != 3:
+        raise ValueError(f"se esperaban 3 columnas y el archivo tiene {acc.shape[1]}")
+    return acc
+
+
 def validar_particulas(pos, vel, masa):
     """Comprueba que los datos tengan sentido físico. Lanza ValueError si no."""
     if not np.all(np.isfinite(pos)) or not np.all(np.isfinite(vel)):
