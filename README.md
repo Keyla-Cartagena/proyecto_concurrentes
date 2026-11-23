@@ -67,10 +67,23 @@ python -m reference.verificar particulas.txt acc_paralela.txt --referencia acc_s
 cada partícula frente a la suma directa (o frente a otro archivo con
 `--referencia`), y termina con código 1 si el p99 supera `--tol-p99`.
 
+### Barnes-Hut secuencial en C (dentro de WSL Ubuntu)
+
+```
+cd secuencial
+make            # compila bh_secuencial
+make test       # pruebas de lectura, claves Morton y ordenamiento
+./bh_secuencial ../data/generated/uniforme_20000.txt --theta 0.5 --eps 0.01
+```
+
+Opciones: `--theta`, `--eps`, `--dt`, `--pasos`, `--hilos`, `--chunk`, `--salida`.
+Para medir tiempos, copiar los archivos de datos al disco de Linux (por ejemplo
+`/tmp`): leer desde `/mnt/c` es varias veces más lento.
+
 ### Pruebas
 
 ```
-python -m pytest -v
+python -m pytest -v     # Python (Windows o WSL)
 ```
 
 Las instrucciones de cada versión paralela se agregan a medida que se implementan.

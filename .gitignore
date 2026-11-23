@@ -4,6 +4,11 @@
 *.exe
 bin/
 build/
+# Ejecutables de Linux (no tienen extensión)
+secuencial/bh_secuencial
+secuencial/test_*
+openmp/bh_openmp
+mpi/bh_mpi
 
 # Python
 __pycache__/

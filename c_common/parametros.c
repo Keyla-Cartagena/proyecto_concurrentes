@@ -1,0 +1,66 @@
+#include "parametros.h"
+
+#include <getopt.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+static void uso(const char *programa) {
+    fprintf(stderr,
+            "uso: %s ARCHIVO_PARTICULAS [opciones]\n"
+            "  --theta T     criterio de apertura (defecto 0.5)\n"
+            "  --eps E       suavizado gravitacional (defecto 0.01)\n"
+            "  --dt D        paso de tiempo (defecto 0.001)\n"
+            "  --pasos P     pasos de leapfrog; 0 = solo fuerzas (defecto 0)\n"
+            "  --hilos H     número de hilos (defecto 1)\n"
+            "  --chunk C     bloque para schedule(dynamic) (defecto 64)\n"
+            "  --salida A    escribe las aceleraciones en A (N x 3)\n",
+            programa);
+}
+
+void leer_parametros(int argc, char **argv, Parametros *p) {
+    p->entrada = NULL;
+    p->salida = NULL;
+    p->theta = 0.5;
+    p->eps = 0.01;
+    p->dt = 0.001;
+    p->pasos = 0;
+    p->hilos = 1;
+    p->chunk = 64;
+
+    static struct option opciones[] = {
+        {"theta", required_argument, 0, 't'}, {"eps", required_argument, 0, 'e'},
+        {"dt", required_argument, 0, 'd'},    {"pasos", required_argument, 0, 'p'},
+        {"hilos", required_argument, 0, 'h'}, {"chunk", required_argument, 0, 'c'},
+        {"salida", required_argument, 0, 's'}, {"ayuda", no_argument, 0, 'a'},
+        {0, 0, 0, 0}};
+
+    int op;
+    while ((op = getopt_long(argc, argv, "", opciones, NULL)) != -1) {
+        switch (op) {
+            case 't': p->theta = atof(optarg); break;
+            case 'e': p->eps = atof(optarg); break;
+            case 'd': p->dt = atof(optarg); break;
+            case 'p': p->pasos = atoi(optarg); break;
+            case 'h': p->hilos = atoi(optarg); break;
+            case 'c': p->chunk = atoi(optarg); break;
+            case 's': p->salida = optarg; break;
+            default: uso(argv[0]); exit(op == 'a' ? 0 : 1);
+        }
+    }
+
+    if (optind != argc - 1) {
+        uso(argv[0]);
+        exit(1);
+    }
+    p->entrada = argv[optind];
+
+    if (p->theta < 0 || p->eps < 0 || p->dt <= 0 || p->pasos < 0 || p->hilos < 1 || p->chunk < 1) {
+        fprintf(stderr, "error: parámetros fuera de rango\n");
+        exit(1);
+    }
+}
+
+void imprimir_parametros(const Parametros *p) {
+    printf("entrada=%s theta=%g eps=%g dt=%g pasos=%d hilos=%d chunk=%d\n", p->entrada, p->theta, p->eps, p->dt,
+           p->pasos, p->hilos, p->chunk);
+}
