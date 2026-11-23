@@ -81,6 +81,15 @@ Opciones: `--theta`, `--eps`, `--dt`, `--pasos`, `--hilos`, `--chunk`,
 Para medir tiempos, copiar los archivos de datos al disco de Linux (por ejemplo
 `/tmp`): leer desde `/mnt/c` es varias veces más lento.
 
+Verificación contra la suma directa para θ = 0, 0.3, 0.5, 0.7 y 1.0 en las 4
+distribuciones (desde la raíz, dentro de WSL; necesita `python3` con NumPy):
+
+```
+bash benchmarks/barrido_theta.sh
+```
+
+El resultado queda en `benchmarks/resultados/verificacion_secuencial.csv`.
+
 ### Pruebas
 
 ```
