@@ -35,7 +35,9 @@ int calcular_fuerzas(Particulas *p, int *orden, Octree *arbol, double *acc, int 
     if (!error) {
         /* La partícula que ahora está en k estaba en indices[k], y esa era
          * la orden[indices[k]] del archivo original. */
+#pragma omp parallel for schedule(static)
         for (int k = 0; k < n; k++) orden_nuevo[k] = orden[indices[k]];
+#pragma omp parallel for schedule(static)
         for (int k = 0; k < n; k++) orden[k] = orden_nuevo[k];
     }
     double t1 = segundos();
@@ -62,11 +64,15 @@ int calcular_fuerzas(Particulas *p, int *orden, Octree *arbol, double *acc, int 
     return error ? -1 : 0;
 }
 
+/* kick y drift: cada componente es independiente; static porque todas
+ * cuestan lo mismo */
 void kick(Particulas *p, const double *acc, double h) {
+#pragma omp parallel for schedule(static)
     for (int k = 0; k < 3 * p->n; k++) p->vel[k] += acc[k] * h;
 }
 
 void drift(Particulas *p, double h) {
+#pragma omp parallel for schedule(static)
     for (int k = 0; k < 3 * p->n; k++) p->pos[k] += p->vel[k] * h;
 }
 
@@ -100,6 +106,9 @@ double energia_cinetica(const Particulas *p) {
 double energia_potencial_directa(const Particulas *p, double eps) {
     double eps2 = eps * eps;
     double u = 0.0;
+    /* Triangular (la fila i tiene n-i-1 pares): dynamic para repartir parejo.
+     * La suma en paralelo cambia el orden de redondeo (~1e-16 relativo). */
+#pragma omp parallel for schedule(dynamic, 64) reduction(+ : u)
     for (int i = 0; i < p->n; i++) {
         const double *ri = &p->pos[3 * i];
         double ui = 0.0; /* suma parcial por partícula: menos error de redondeo */

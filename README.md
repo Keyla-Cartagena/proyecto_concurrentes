@@ -105,6 +105,27 @@ bash benchmarks/barrido_theta.sh
 
 El resultado queda en `benchmarks/resultados/verificacion_secuencial.csv`.
 
+### C + OpenMP (dentro de WSL Ubuntu)
+
+La versión OpenMP compila **el mismo código** que la secuencial (`secuencial/main.c`
+y `c_common/`) con `-fopenmp`, que activa los `#pragma omp` de los ciclos.
+
+```
+cd openmp
+make            # compila bh_openmp
+make test       # las mismas pruebas de C, con 4 hilos
+./bh_openmp ../data/generated/plummer_200000.txt --hilos 8 --schedule dynamic --chunk 64
+```
+
+`--schedule` (`static`, `dynamic` o `guided`) y `--chunk` eligen el reparto de
+las fuerzas sin recompilar. Desde la raíz:
+
+```
+bash benchmarks/verificar_hilos.sh     # 1, 2, 4 y 8 hilos: idéntico bit a bit a la secuencial
+bash benchmarks/escalado_openmp.sh     # tiempos por fase con 1..16 hilos -> escalado_openmp.csv
+bash benchmarks/schedule_openmp.sh     # static en bloques vs. static cíclico vs. dynamic
+```
+
 ### Pruebas
 
 ```

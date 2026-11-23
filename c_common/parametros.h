@@ -12,7 +12,8 @@ typedef struct {
     double dt;             /* paso de tiempo */
     int pasos;             /* número de pasos de leapfrog; 0 = solo calcular fuerzas */
     int hilos;             /* hilos (OpenMP); lo ignoran las versiones que no lo usan */
-    int chunk;             /* tamaño de bloque para schedule(dynamic, chunk) */
+    int chunk;             /* tamaño de bloque del reparto de fuerzas */
+    const char *schedule;  /* reparto de fuerzas en OpenMP: static, dynamic o guided */
     int prof_max;          /* profundidad máxima del octree (1..21) */
     int energia;           /* medir la energía cada tantos pasos; 0 = no medir (es O(N^2)) */
 } Parametros;

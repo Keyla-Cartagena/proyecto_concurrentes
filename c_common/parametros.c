@@ -3,6 +3,7 @@
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static void uso(const char *programa) {
     fprintf(stderr,
@@ -12,7 +13,8 @@ static void uso(const char *programa) {
             "  --dt D        paso de tiempo (defecto 0.001)\n"
             "  --pasos P     pasos de leapfrog; 0 = solo fuerzas (defecto 0)\n"
             "  --hilos H     número de hilos (defecto 1)\n"
-            "  --chunk C     bloque para schedule(dynamic) (defecto 64)\n"
+            "  --schedule S  reparto de fuerzas en OpenMP: static, dynamic o guided (defecto dynamic)\n"
+            "  --chunk C     bloque del reparto de fuerzas (defecto 64)\n"
             "  --prof-max P  profundidad máxima del octree, 1..21 (defecto 21)\n"
             "  --salida A    escribe las aceleraciones iniciales en A (N x 3)\n"
             "  --final A     escribe el estado final en A (N x 7, orden del archivo)\n"
@@ -30,6 +32,7 @@ void leer_parametros(int argc, char **argv, Parametros *p) {
     p->pasos = 0;
     p->hilos = 1;
     p->chunk = 64;
+    p->schedule = "dynamic";
     p->prof_max = 21;
     p->energia = 0;
 
@@ -39,7 +42,7 @@ void leer_parametros(int argc, char **argv, Parametros *p) {
         {"hilos", required_argument, 0, 'h'}, {"chunk", required_argument, 0, 'c'},
         {"salida", required_argument, 0, 's'}, {"prof-max", required_argument, 0, 'm'},
         {"final", required_argument, 0, 'f'}, {"energia", required_argument, 0, 'g'},
-        {"ayuda", no_argument, 0, 'a'},
+        {"schedule", required_argument, 0, 'r'}, {"ayuda", no_argument, 0, 'a'},
         {0, 0, 0, 0}};
 
     int op;
@@ -55,6 +58,7 @@ void leer_parametros(int argc, char **argv, Parametros *p) {
             case 'm': p->prof_max = atoi(optarg); break;
             case 'f': p->final = optarg; break;
             case 'g': p->energia = atoi(optarg); break;
+            case 'r': p->schedule = optarg; break;
             default: uso(argv[0]); exit(op == 'a' ? 0 : 1);
         }
     }
@@ -65,14 +69,16 @@ void leer_parametros(int argc, char **argv, Parametros *p) {
     }
     p->entrada = argv[optind];
 
+    int schedule_valido = strcmp(p->schedule, "static") == 0 || strcmp(p->schedule, "dynamic") == 0 ||
+                          strcmp(p->schedule, "guided") == 0;
     if (p->theta < 0 || p->eps < 0 || p->dt <= 0 || p->pasos < 0 || p->hilos < 1 || p->chunk < 1 || p->prof_max < 1 ||
-        p->prof_max > 21 || p->energia < 0) {
+        p->prof_max > 21 || p->energia < 0 || !schedule_valido) {
         fprintf(stderr, "error: parámetros fuera de rango\n");
         exit(1);
     }
 }
 
 void imprimir_parametros(const Parametros *p) {
-    printf("entrada=%s theta=%g eps=%g dt=%g pasos=%d hilos=%d chunk=%d prof_max=%d energia=%d\n", p->entrada,
-           p->theta, p->eps, p->dt, p->pasos, p->hilos, p->chunk, p->prof_max, p->energia);
+    printf("entrada=%s theta=%g eps=%g dt=%g pasos=%d hilos=%d schedule=%s chunk=%d prof_max=%d energia=%d\n",
+           p->entrada, p->theta, p->eps, p->dt, p->pasos, p->hilos, p->schedule, p->chunk, p->prof_max, p->energia);
 }

@@ -10,11 +10,21 @@
  *
  * Uso:  ./bh_secuencial ARCHIVO [--theta T] [--eps E] [--dt D] [--pasos P]
  *                               [--energia K] [--salida A] [--final A]
+ *
+ * VERSIÓN OPENMP: este mismo archivo, compilado con -fopenmp desde openmp/,
+ * es bh_openmp. Los ciclos de c_common/ tienen `#pragma omp`, que gcc ignora
+ * sin -fopenmp y activa con -fopenmp; _OPENMP solo existe en ese caso.
+ * Así la física y el árbol están escritos UNA sola vez.
  */
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 #include "fuerzas.h"
 #include "octree.h"
@@ -31,10 +41,26 @@ static void imprimir_energia(const Particulas *p, double eps, int paso, double t
     printf("energia paso %5d  t %.5f  K %.10f  U %.10f  E %.12f  error relativo %+.3e\n", paso, t, k, u, e, error);
 }
 
+#ifdef _OPENMP
+/* Número de hilos y reparto de las fuerzas: el pragma de calcular_aceleraciones
+ * usa schedule(runtime), que toma lo que se fije aquí. */
+static void configurar_openmp(const Parametros *par) {
+    omp_set_num_threads(par->hilos);
+    omp_sched_t tipo = omp_sched_dynamic;
+    if (strcmp(par->schedule, "static") == 0) tipo = omp_sched_static;
+    if (strcmp(par->schedule, "guided") == 0) tipo = omp_sched_guided;
+    omp_set_schedule(tipo, par->chunk);
+    printf("OpenMP: %d hilos, fuerzas con schedule(%s, %d)\n", omp_get_max_threads(), par->schedule, par->chunk);
+}
+#endif
+
 int main(int argc, char **argv) {
     Parametros par;
     leer_parametros(argc, argv, &par);
     imprimir_parametros(&par);
+#ifdef _OPENMP
+    configurar_openmp(&par);
+#endif
 
     Particulas p;
     double t0 = segundos();

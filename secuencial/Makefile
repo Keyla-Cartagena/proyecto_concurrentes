@@ -4,7 +4,8 @@
 #   make clean    borra los binarios
 
 CC      = gcc
-CFLAGS  = -std=gnu11 -O2 -Wall -Wextra -I../c_common
+# -Wno-unknown-pragmas: los #pragma omp de c_common se ignoran sin -fopenmp
+CFLAGS  = -std=gnu11 -O2 -Wall -Wextra -Wno-unknown-pragmas -I../c_common
 LDLIBS  = -lm
 
 COMUN   = ../c_common/particulas.c ../c_common/parametros.c ../c_common/morton.c ../c_common/octree.c \

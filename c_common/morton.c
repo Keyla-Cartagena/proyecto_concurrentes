@@ -8,6 +8,8 @@
 Caja calcular_caja(const double *pos, int n) {
     double minimo[3] = {DBL_MAX, DBL_MAX, DBL_MAX};
     double maximo[3] = {-DBL_MAX, -DBL_MAX, -DBL_MAX};
+    /* Cada hilo calcula su mínimo y máximo y OpenMP los combina al final */
+#pragma omp parallel for schedule(static) reduction(min : minimo[:3]) reduction(max : maximo[:3])
     for (int i = 0; i < n; i++) {
         for (int c = 0; c < 3; c++) {
             double v = pos[3 * i + c];
@@ -58,6 +60,7 @@ uint64_t clave_morton(const double *punto, Caja caja) {
 }
 
 void calcular_claves(const double *pos, int n, Caja caja, uint64_t *claves) {
+#pragma omp parallel for schedule(static)
     for (int i = 0; i < n; i++) claves[i] = clave_morton(&pos[3 * i], caja);
 }
 
@@ -110,6 +113,7 @@ int permutar_particulas(Particulas *p, const int *indices) {
     Particulas copia;
     if (reservar_particulas(&copia, p->n) != 0) return -1;
 
+#pragma omp parallel for schedule(static)
     for (int k = 0; k < p->n; k++) {
         int i = indices[k]; /* la k-ésima en orden Morton era la i-ésima original */
         for (int c = 0; c < 3; c++) {

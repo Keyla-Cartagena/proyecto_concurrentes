@@ -8,6 +8,7 @@ build/
 secuencial/bh_secuencial
 secuencial/test_*
 openmp/bh_openmp
+openmp/test_*
 mpi/bh_mpi
 
 # Python

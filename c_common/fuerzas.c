@@ -72,6 +72,14 @@ int aceleracion_particula(const Octree *a, const Particulas *p, int i, double th
 }
 
 void calcular_aceleraciones(const Octree *a, const Particulas *p, double theta, double eps, double *acc, int *costo) {
+    /* OpenMP: cada partícula es independiente (lee el árbol, que no cambia, y
+     * escribe solo acc[3i..3i+2] y costo[i]), así que no hay carreras.
+     * schedule(runtime): el reparto se elige al ejecutar con --schedule y
+     * --chunk (omp_set_schedule en main). Por defecto es dynamic con chunk 64:
+     * las partículas de zonas densas cuestan hasta 3 veces más, y con static
+     * unos hilos terminarían mucho antes que otros.
+     * Sin -fopenmp el pragma se ignora y el ciclo es secuencial. */
+#pragma omp parallel for schedule(runtime)
     for (int i = 0; i < p->n; i++) {
         int c = aceleracion_particula(a, p, i, theta, eps, &acc[3 * i]);
         if (costo) costo[i] = c;
