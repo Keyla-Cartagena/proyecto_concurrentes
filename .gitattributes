@@ -1,0 +1,6 @@
+# Finales de línea de Linux (LF) en todo el repositorio, también al clonar en
+# Windows: un Makefile o un script con finales CRLF falla dentro de WSL.
+* text=auto eol=lf
+*.ipynb text eol=lf
+*.png binary
+*.pdf binary
