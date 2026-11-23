@@ -6,6 +6,7 @@
 typedef struct {
     const char *entrada;   /* archivo de partículas (N x 7) */
     const char *salida;    /* archivo de aceleraciones (N x 3); NULL = no escribir */
+    const char *final;     /* archivo con el estado final (N x 7, orden original); NULL = no */
     double theta;          /* criterio de apertura: se aproxima si lado/distancia < theta */
     double eps;            /* suavizado gravitacional */
     double dt;             /* paso de tiempo */
@@ -13,6 +14,7 @@ typedef struct {
     int hilos;             /* hilos (OpenMP); lo ignoran las versiones que no lo usan */
     int chunk;             /* tamaño de bloque para schedule(dynamic, chunk) */
     int prof_max;          /* profundidad máxima del octree (1..21) */
+    int energia;           /* medir la energía cada tantos pasos; 0 = no medir (es O(N^2)) */
 } Parametros;
 
 /* Llena `p` con los valores por defecto y luego con lo que venga en argv.

@@ -105,3 +105,28 @@ int escribir_aceleraciones(const char *ruta, const double *acc, int n) {
     fclose(f);
     return 0;
 }
+
+int escribir_particulas(const char *ruta, const Particulas *p, const int *orden) {
+    /* fila[r] = posición k de la partícula que va en la fila r */
+    int *fila = malloc(sizeof(int) * (size_t)p->n);
+    if (!fila) {
+        fprintf(stderr, "error: sin memoria\n");
+        return -1;
+    }
+    for (int k = 0; k < p->n; k++) fila[orden ? orden[k] : k] = k;
+
+    FILE *f = fopen(ruta, "w");
+    if (!f) {
+        perror(ruta);
+        free(fila);
+        return -1;
+    }
+    for (int r = 0; r < p->n; r++) {
+        int k = fila[r];
+        const double *x = &p->pos[3 * k], *v = &p->vel[3 * k];
+        fprintf(f, "%.17g %.17g %.17g %.17g %.17g %.17g %.17g\n", x[0], x[1], x[2], v[0], v[1], v[2], p->masa[k]);
+    }
+    fclose(f);
+    free(fila);
+    return 0;
+}

@@ -72,12 +72,27 @@ cada partícula frente a la suma directa (o frente a otro archivo con
 ```
 cd secuencial
 make            # compila bh_secuencial
-make test       # pruebas de lectura, claves Morton y ordenamiento
+make test       # pruebas de Morton, octree, fuerzas y leapfrog/energía
 ./bh_secuencial ../data/generated/uniforme_20000.txt --theta 0.5 --eps 0.01
 ```
 
 Opciones: `--theta`, `--eps`, `--dt`, `--pasos`, `--hilos`, `--chunk`,
-`--prof-max` (profundidad máxima del octree, 1 a 21), `--salida`.
+`--prof-max` (profundidad máxima del octree, 1 a 21), `--salida` (aceleraciones
+iniciales, N × 3), `--final` (estado final, N × 7, en el orden del archivo) y
+`--energia K` (mide la energía exacta cada K pasos; es O(N²), usar con N pequeño).
+
+Simulación de 100 pasos midiendo la energía cada 10:
+
+```
+./bh_secuencial ../data/generated/plummer_5000.txt --pasos 100 --dt 0.001 --energia 10 --final final.txt
+```
+
+Sobre el paso de tiempo: en una región densa la oscilación más rápida tiene
+frecuencia ω ≈ √(M/ε³), y leapfrog solo es estable si ω·dt < 2. Con la
+distribución `concentrado` (ε = 0.01) eso da dt < 0.002; para un error de energía
+menor al 1 % hace falta dt ≤ 0.0005. La medición completa (error máximo y final
+para varios dt y θ) se repite con `bash benchmarks/energia_dt.sh` y queda en
+`benchmarks/resultados/energia_secuencial.csv`.
 Para medir tiempos, copiar los archivos de datos al disco de Linux (por ejemplo
 `/tmp`): leer desde `/mnt/c` es varias veces más lento.
 

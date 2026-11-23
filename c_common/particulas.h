@@ -25,6 +25,11 @@ int leer_particulas(const char *ruta, Particulas *p);
 /* Escribe N filas x 3 columnas (ax ay az) con 17 cifras significativas. */
 int escribir_aceleraciones(const char *ruta, const double *acc, int n);
 
+/* Escribe N filas x 7 columnas (x y z vx vy vz m), el mismo formato de
+ * entrada, con 17 cifras significativas. Si `orden` no es NULL, la partícula
+ * k se escribe en la fila orden[k] (para devolver el orden del archivo). */
+int escribir_particulas(const char *ruta, const Particulas *p, const int *orden);
+
 /* Reserva arreglos para n partículas (sin inicializar). */
 int reservar_particulas(Particulas *p, int n);
 
