@@ -2,8 +2,8 @@
  * Barnes-Hut secuencial en C: la base de las versiones OpenMP, MPI y CUDA.
  *
  * Estado actual: lee las partículas, calcula la caja global y las claves
- * Morton, y ordena las partículas por clave. El octree, el recorrido y el
- * integrador se agregan en los siguientes pasos.
+ * Morton, ordena las partículas por clave y construye el octree con masa y
+ * centro de masa. El recorrido y el integrador se agregan en los siguientes pasos.
  *
  * Uso:  ./bh_secuencial ARCHIVO [--theta T] [--eps E] [--dt D] [--pasos P] [--salida A]
  */
@@ -13,6 +13,7 @@
 #include <stdlib.h>
 
 #include "morton.h"
+#include "octree.h"
 #include "parametros.h"
 #include "particulas.h"
 #include "tiempo.h"
@@ -47,12 +48,22 @@ int main(int argc, char **argv) {
     if (permutar_particulas(&p, orden) != 0) return 1;
     double t_orden = segundos() - t1;
 
+    /* ---- Fase: construcción del octree (con masa y centro de masa) ---- */
+    Octree arbol;
+    double t2 = segundos();
+    if (construir_octree(&arbol, &p, claves, caja, par.prof_max) != 0) return 1;
+    double t_arbol = segundos() - t2;
+
     printf("N = %d\n", n);
     printf("caja: origen (%.4f, %.4f, %.4f), lado %.6f\n", caja.origen[0], caja.origen[1], caja.origen[2],
            caja.lado);
+    printf("octree: %d nodos, profundidad %d, masa raíz %.15g\n", arbol.num_nodos, profundidad_octree(&arbol),
+           arbol.masa[0]);
     printf("tiempo lectura: %.4f s\n", t_lectura);
     printf("tiempo claves Morton + ordenamiento: %.4f s\n", t_orden);
+    printf("tiempo construcción del octree: %.4f s\n", t_arbol);
 
+    liberar_octree(&arbol);
     free(claves);
     free(orden);
     liberar_particulas(&p);

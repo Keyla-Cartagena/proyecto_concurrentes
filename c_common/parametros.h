@@ -12,6 +12,7 @@ typedef struct {
     int pasos;             /* número de pasos de leapfrog; 0 = solo calcular fuerzas */
     int hilos;             /* hilos (OpenMP); lo ignoran las versiones que no lo usan */
     int chunk;             /* tamaño de bloque para schedule(dynamic, chunk) */
+    int prof_max;          /* profundidad máxima del octree (1..21) */
 } Parametros;
 
 /* Llena `p` con los valores por defecto y luego con lo que venga en argv.

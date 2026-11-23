@@ -76,7 +76,8 @@ make test       # pruebas de lectura, claves Morton y ordenamiento
 ./bh_secuencial ../data/generated/uniforme_20000.txt --theta 0.5 --eps 0.01
 ```
 
-Opciones: `--theta`, `--eps`, `--dt`, `--pasos`, `--hilos`, `--chunk`, `--salida`.
+Opciones: `--theta`, `--eps`, `--dt`, `--pasos`, `--hilos`, `--chunk`,
+`--prof-max` (profundidad máxima del octree, 1 a 21), `--salida`.
 Para medir tiempos, copiar los archivos de datos al disco de Linux (por ejemplo
 `/tmp`): leer desde `/mnt/c` es varias veces más lento.
 

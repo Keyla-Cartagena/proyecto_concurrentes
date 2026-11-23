@@ -13,6 +13,7 @@ static void uso(const char *programa) {
             "  --pasos P     pasos de leapfrog; 0 = solo fuerzas (defecto 0)\n"
             "  --hilos H     número de hilos (defecto 1)\n"
             "  --chunk C     bloque para schedule(dynamic) (defecto 64)\n"
+            "  --prof-max P  profundidad máxima del octree, 1..21 (defecto 21)\n"
             "  --salida A    escribe las aceleraciones en A (N x 3)\n",
             programa);
 }
@@ -26,12 +27,14 @@ void leer_parametros(int argc, char **argv, Parametros *p) {
     p->pasos = 0;
     p->hilos = 1;
     p->chunk = 64;
+    p->prof_max = 21;
 
     static struct option opciones[] = {
         {"theta", required_argument, 0, 't'}, {"eps", required_argument, 0, 'e'},
         {"dt", required_argument, 0, 'd'},    {"pasos", required_argument, 0, 'p'},
         {"hilos", required_argument, 0, 'h'}, {"chunk", required_argument, 0, 'c'},
-        {"salida", required_argument, 0, 's'}, {"ayuda", no_argument, 0, 'a'},
+        {"salida", required_argument, 0, 's'}, {"prof-max", required_argument, 0, 'm'},
+        {"ayuda", no_argument, 0, 'a'},
         {0, 0, 0, 0}};
 
     int op;
@@ -44,6 +47,7 @@ void leer_parametros(int argc, char **argv, Parametros *p) {
             case 'h': p->hilos = atoi(optarg); break;
             case 'c': p->chunk = atoi(optarg); break;
             case 's': p->salida = optarg; break;
+            case 'm': p->prof_max = atoi(optarg); break;
             default: uso(argv[0]); exit(op == 'a' ? 0 : 1);
         }
     }
@@ -54,13 +58,14 @@ void leer_parametros(int argc, char **argv, Parametros *p) {
     }
     p->entrada = argv[optind];
 
-    if (p->theta < 0 || p->eps < 0 || p->dt <= 0 || p->pasos < 0 || p->hilos < 1 || p->chunk < 1) {
+    if (p->theta < 0 || p->eps < 0 || p->dt <= 0 || p->pasos < 0 || p->hilos < 1 || p->chunk < 1 || p->prof_max < 1 ||
+        p->prof_max > 21) {
         fprintf(stderr, "error: parámetros fuera de rango\n");
         exit(1);
     }
 }
 
 void imprimir_parametros(const Parametros *p) {
-    printf("entrada=%s theta=%g eps=%g dt=%g pasos=%d hilos=%d chunk=%d\n", p->entrada, p->theta, p->eps, p->dt,
-           p->pasos, p->hilos, p->chunk);
+    printf("entrada=%s theta=%g eps=%g dt=%g pasos=%d hilos=%d chunk=%d prof_max=%d\n", p->entrada, p->theta,
+           p->eps, p->dt, p->pasos, p->hilos, p->chunk, p->prof_max);
 }
