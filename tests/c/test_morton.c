@@ -76,15 +76,17 @@ static void prueba_caja(void) {
     free(pos);
 }
 
-static void prueba_ordenamiento(void) {
-    int n = 20000;
+/* n puede ser menor que el número de hilos (bloques vacíos en el radix
+ * paralelo). rango_completo: claves de 63 bits, para usar los 8 bytes. */
+static void prueba_ordenamiento(int n, int rango_completo) {
     uint64_t *claves = malloc(sizeof(uint64_t) * n);
     uint64_t *originales = malloc(sizeof(uint64_t) * n);
     int *indices = malloc(sizeof(int) * n);
     int *visto = calloc(n, sizeof(int));
     for (int i = 0; i < n; i++) {
-        /* claves de 63 bits al azar, con repetidas a propósito */
-        claves[i] = (((uint64_t)rand() << 40) ^ ((uint64_t)rand() << 20) ^ (uint64_t)rand()) % 5000000ULL;
+        /* claves al azar, con repetidas a propósito */
+        uint64_t azar = ((uint64_t)rand() << 42) ^ ((uint64_t)rand() << 21) ^ (uint64_t)rand();
+        claves[i] = rango_completo ? azar & ((1ULL << 63) - 1) : azar % 5000000ULL;
         if (i % 7 == 0) claves[i] = 42;
         originales[i] = claves[i];
         indices[i] = i;
@@ -178,7 +180,11 @@ int main(void) {
     prueba_expandir_bits();
     prueba_clave_y_octantes();
     prueba_caja();
-    prueba_ordenamiento();
+    prueba_ordenamiento(20000, 0);
+    prueba_ordenamiento(20000, 1);
+    prueba_ordenamiento(1001, 1);
+    prueba_ordenamiento(3, 1); /* menos claves que hilos */
+    prueba_ordenamiento(1, 1);
     prueba_permutar();
     prueba_lectura();
 

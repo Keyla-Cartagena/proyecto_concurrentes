@@ -5,6 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 Caja calcular_caja(const double *pos, int n) {
     double minimo[3] = {DBL_MAX, DBL_MAX, DBL_MAX};
     double maximo[3] = {-DBL_MAX, -DBL_MAX, -DBL_MAX};
@@ -67,45 +71,85 @@ void calcular_claves(const double *pos, int n, Caja caja, uint64_t *claves) {
 int ordenar_por_clave(uint64_t *claves, int *indices, int n) {
     /* Radix sort LSD: 8 pasadas, cada una ordena por 8 bits (un byte),
      * empezando por el byte menos significativo. Cada pasada es estable y
-     * cuesta O(N), así que el total es O(N), sin comparaciones. */
+     * cuesta O(N), así que el total es O(N), sin comparaciones.
+     *
+     * En paralelo (OpenMP), cada hilo t toma un BLOQUE CONTIGUO del arreglo:
+     *   1. cuenta las claves de su bloque en su propio histograma hist[t][b]
+     *   2. un hilo calcula dónde empieza cada (valor b, hilo t): después de
+     *      todas las claves con valor menor y de las de valor b de los hilos
+     *      anteriores. Así se respeta el orden original entre claves iguales
+     *      (el ordenamiento sigue siendo ESTABLE) y el resultado es el mismo
+     *      con cualquier número de hilos.
+     *   3. cada hilo coloca su bloque, en orden, en sus posiciones: nadie
+     *      escribe donde escribe otro, no hay carreras.
+     * Sin -fopenmp hay un solo "hilo" y es el algoritmo secuencial de siempre. */
     uint64_t *claves_aux = malloc(sizeof(uint64_t) * (size_t)n);
     int *indices_aux = malloc(sizeof(int) * (size_t)n);
-    if (!claves_aux || !indices_aux) {
+    int max_hilos = 1;
+#ifdef _OPENMP
+    max_hilos = omp_get_max_threads();
+#endif
+    int *hist = malloc(sizeof(int) * 256 * (size_t)max_hilos); /* hist[256*t + b] */
+    if (!claves_aux || !indices_aux || !hist) {
         fprintf(stderr, "error: sin memoria para ordenar\n");
         free(claves_aux);
         free(indices_aux);
+        free(hist);
         return -1;
     }
 
-    for (int byte = 0; byte < 8; byte++) {
-        int desplazamiento = 8 * byte;
+#pragma omp parallel num_threads(max_hilos)
+    {
+        int t = 0, num_hilos = 1;
+#ifdef _OPENMP
+        t = omp_get_thread_num();
+        num_hilos = omp_get_num_threads();
+#endif
+        int ini = (int)((long)n * t / num_hilos);
+        int fin = (int)((long)n * (t + 1) / num_hilos);
+        int *mio = &hist[256 * t];
 
-        /* 1. Contar cuántas claves tienen cada valor (0..255) en este byte */
-        int conteo[256] = {0};
-        for (int i = 0; i < n; i++) conteo[(claves[i] >> desplazamiento) & 0xff]++;
+        for (int byte = 0; byte < 8; byte++) {
+            int desplazamiento = 8 * byte;
+            /* Los dos arreglos se turnan como origen y destino (sin memcpy).
+             * Con 8 pasadas, el resultado final queda en `claves` e `indices`. */
+            const uint64_t *src_c = (byte % 2 == 0) ? claves : claves_aux;
+            const int *src_i = (byte % 2 == 0) ? indices : indices_aux;
+            uint64_t *dst_c = (byte % 2 == 0) ? claves_aux : claves;
+            int *dst_i = (byte % 2 == 0) ? indices_aux : indices;
 
-        /* 2. Suma acumulada: dónde empieza cada valor en el arreglo de salida */
-        int inicio[256];
-        int suma = 0;
-        for (int b = 0; b < 256; b++) {
-            inicio[b] = suma;
-            suma += conteo[b];
+            /* 1. Histograma del bloque propio */
+            for (int b = 0; b < 256; b++) mio[b] = 0;
+            for (int i = ini; i < fin; i++) mio[(src_c[i] >> desplazamiento) & 0xff]++;
+#pragma omp barrier
+
+            /* 2. Inicio de cada (valor, hilo): suma de prefijos recorriendo
+             *    valor por valor y, dentro de cada valor, hilo por hilo */
+#pragma omp single
+            {
+                int suma = 0;
+                for (int b = 0; b < 256; b++) {
+                    for (int h = 0; h < num_hilos; h++) {
+                        int c = hist[256 * h + b];
+                        hist[256 * h + b] = suma;
+                        suma += c;
+                    }
+                }
+            } /* barrera implícita: nadie coloca antes de tener sus posiciones */
+
+            /* 3. Colocar el bloque propio, en orden (estable) */
+            for (int i = ini; i < fin; i++) {
+                int destino = mio[(src_c[i] >> desplazamiento) & 0xff]++;
+                dst_c[destino] = src_c[i];
+                dst_i[destino] = src_i[i];
+            }
+#pragma omp barrier /* la pasada siguiente lee lo que escribieron todos */
         }
-
-        /* 3. Colocar cada clave en su lugar (en orden: así es estable) */
-        for (int i = 0; i < n; i++) {
-            int b = (claves[i] >> desplazamiento) & 0xff;
-            int destino = inicio[b]++;
-            claves_aux[destino] = claves[i];
-            indices_aux[destino] = indices[i];
-        }
-
-        memcpy(claves, claves_aux, sizeof(uint64_t) * (size_t)n);
-        memcpy(indices, indices_aux, sizeof(int) * (size_t)n);
     }
 
     free(claves_aux);
     free(indices_aux);
+    free(hist);
     return 0;
 }
 
