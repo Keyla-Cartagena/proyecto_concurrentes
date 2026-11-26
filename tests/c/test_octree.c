@@ -219,8 +219,65 @@ static void prueba_una_particula(void) {
     liberar_particulas(&p);
 }
 
+/* Recorre los dos árboles a la vez: misma forma (mismos octantes con hijo) y
+ * mismos valores BIT A BIT en cada nodo. La numeración puede ser distinta. */
+static int mismos_nodos(const Octree *a, int na, const Octree *b, int nb) {
+    if (a->inicio[na] != b->inicio[nb] || a->fin[na] != b->fin[nb]) return 0;
+    if (a->masa[na] != b->masa[nb] || a->lado[na] != b->lado[nb]) return 0;
+    for (int c = 0; c < 3; c++) {
+        if (a->com[3 * na + c] != b->com[3 * nb + c] || a->centro[3 * na + c] != b->centro[3 * nb + c]) return 0;
+    }
+    for (int o = 0; o < 8; o++) {
+        int ha = a->hijos[8 * na + o], hb = b->hijos[8 * nb + o];
+        if ((ha == -1) != (hb == -1)) return 0;
+        if (ha != -1 && !mismos_nodos(a, ha, b, hb)) return 0;
+    }
+    return 1;
+}
+
+static void prueba_paralelo_igual_a_recursivo(const char *nombre, int n, int tipo, int prof_max) {
+    Particulas p;
+    reservar_particulas(&p, n);
+    for (int i = 0; i < n; i++) {
+        for (int c = 0; c < 3; c++) {
+            double v = azar();
+            if (tipo == 1 && i < 0.95 * n) v = 0.5 + 0.01 * (v - 0.5); /* concentrado */
+            if (tipo == 2) v = 0.3;                                       /* todas en el mismo punto */
+            p.pos[3 * i + c] = v;
+            p.vel[3 * i + c] = 0;
+        }
+        p.masa[i] = (1.0 + azar()) / n;
+    }
+    uint64_t *claves = malloc(sizeof(uint64_t) * n);
+    int *orden = malloc(sizeof(int) * n);
+    Caja caja = calcular_caja(p.pos, n);
+    calcular_claves(p.pos, n, caja, claves);
+    for (int i = 0; i < n; i++) orden[i] = i;
+    ordenar_por_clave(claves, orden, n);
+    permutar_particulas(&p, orden);
+
+    Octree paralelo, recursivo;
+    VERIFICAR(construir_octree_paralelo(&paralelo, &p, claves, caja, prof_max) == 0);
+    VERIFICAR(construir_octree_recursivo(&recursivo, &p, claves, caja, prof_max) == 0);
+    printf("  paralelo vs recursivo %-12s prof_max=%2d  nodos %d / %d\n", nombre, prof_max, paralelo.num_nodos,
+           recursivo.num_nodos);
+    VERIFICAR(paralelo.num_nodos == recursivo.num_nodos);
+    VERIFICAR(mismos_nodos(&paralelo, 0, &recursivo, 0));
+
+    free(claves);
+    free(orden);
+    liberar_octree(&paralelo);
+    liberar_octree(&recursivo);
+    liberar_particulas(&p);
+}
+
 int main(void) {
     srand(7);
+    prueba_paralelo_igual_a_recursivo("uniforme", 30000, 0, 21);
+    prueba_paralelo_igual_a_recursivo("concentrado", 30000, 1, 21);
+    prueba_paralelo_igual_a_recursivo("concentrado", 30000, 1, 4);
+    prueba_paralelo_igual_a_recursivo("un punto", 5000, 2, 21);
+    prueba_paralelo_igual_a_recursivo("uniforme", 1000, 0, 21); /* N < umbral: camino recursivo */
     prueba_distribucion("uniforme", 20000, 0);
     prueba_distribucion("concentrado", 20000, 1);
     prueba_distribucion("masas varias", 5000, 2);

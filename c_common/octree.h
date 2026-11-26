@@ -39,9 +39,31 @@ typedef struct {
     double *lado;
 } Octree;
 
+/* Tramos con a lo sumo esta cantidad de partículas se construyen como un
+ * subárbol aparte (una task de OpenMP cada uno). */
+#define UMBRAL_SUBARBOL 1024
+
 /* Construye el árbol a partir de partículas YA ORDENADAS por clave Morton.
- * max_profundidad: entre 1 y MORTON_NIVELES (21). Devuelve 0 si todo salió bien. */
+ * max_profundidad: entre 1 y MORTON_NIVELES (21). Devuelve 0 si todo salió bien.
+ * Compilado con -fopenmp usa construir_octree_paralelo; sin -fopenmp, la
+ * recursiva (la más rápida en un solo hilo, base honesta del speedup). */
 int construir_octree(Octree *arbol, const Particulas *p, const uint64_t *claves, Caja caja, int max_profundidad);
+
+/* Construcción recursiva, toda secuencial (nodos en preorden). */
+int construir_octree_recursivo(Octree *arbol, const Particulas *p, const uint64_t *claves, Caja caja,
+                               int max_profundidad);
+
+/* Construcción en paralelo a partir del orden Morton, con omp task:
+ *   1. arriba del árbol (secuencial): se parte hasta tramos de <= UMBRAL_SUBARBOL
+ *   2. una task por tramo CUENTA los nodos de su subárbol
+ *   3. suma de prefijos: cada subárbol recibe un rango de números propio
+ *   4. una task por tramo CONSTRUYE su subárbol dentro de su rango
+ *   5. masa y centro de masa de los nodos de arriba
+ * La numeración depende solo del orden Morton, no de qué hilo terminó
+ * primero: el árbol sale igual con cualquier número de hilos. Sin -fopenmp
+ * las tasks corren una tras otra (así lo usan las pruebas secuenciales). */
+int construir_octree_paralelo(Octree *arbol, const Particulas *p, const uint64_t *claves, Caja caja,
+                              int max_profundidad);
 
 static inline int es_hoja(const Octree *arbol, int nodo) {
     for (int o = 0; o < 8; o++) {

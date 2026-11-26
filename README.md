@@ -118,7 +118,13 @@ make test       # las mismas pruebas de C, con 4 hilos
 ```
 
 `--schedule` (`static`, `dynamic` o `guided`) y `--chunk` eligen el reparto de
-las fuerzas sin recompilar. Desde la raíz:
+las fuerzas sin recompilar.
+
+El octree se construye en paralelo con `omp task`: la parte de arriba del árbol
+se parte en forma secuencial hasta tramos de a lo sumo `UMBRAL_SUBARBOL` (1024)
+partículas, cada tramo se construye en su propio octree con una task, y luego
+los subárboles se copian uno tras otro al arreglo global. El árbol resultante es
+idéntico (forma y valores) al de la construcción recursiva secuencial. Desde la raíz:
 
 ```
 bash benchmarks/verificar_hilos.sh     # 1, 2, 4 y 8 hilos: idéntico bit a bit a la secuencial
