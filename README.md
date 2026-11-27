@@ -147,10 +147,18 @@ Solo NumPy, sin ciclos de Python por partícula:
   de interacción, que se evalúa contra todo el grupo con operaciones de arreglos.
   Los grupos se procesan de a `GRUPOS_POR_LOTE` (4) y se puede pedir un rango de
   grupos: así se reparte el trabajo entre procesos.
+- `simulacion.py`: las mismas fases que `c_common/simulacion.c` (orden, árbol,
+  fuerzas, leapfrog KDK). Recibe la función que calcula las aceleraciones, así
+  que la versión con multiprocessing solo cambia esa función.
+- `bh.py`: el programa, con las mismas opciones y la misma salida que `bh_secuencial`.
 
 ```
+python -m python_mp.bh data/generated/plummer_2000.txt --pasos 20 --energia 10 --final final.txt
 python -m benchmarks.fuerzas_python     # tiempos por tamaño de grupo y lote -> fuerzas_python.csv
 ```
+
+Con θ = 0 el estado final después de 20 pasos coincide con el de `bh_secuencial`
+hasta el redondeo (diferencia máxima de 7·10⁻¹⁴ en velocidad).
 
 ### Pruebas
 
