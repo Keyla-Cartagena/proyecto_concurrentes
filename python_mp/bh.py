@@ -23,8 +23,8 @@ from python_mp.simulacion import (Tiempos, calcular_fuerzas, en_orden_original, 
 from reference.directa import energia_cinetica, energia_potencial
 
 
-def leer_argumentos(argv=None):
-    p = argparse.ArgumentParser(description="Barnes-Hut en Python + NumPy")
+def crear_parser(descripcion="Barnes-Hut en Python + NumPy"):
+    p = argparse.ArgumentParser(description=descripcion)
     p.add_argument("entrada", help="archivo de partículas (N x 7)")
     p.add_argument("--theta", type=float, default=0.5, help="criterio de apertura (defecto 0.5)")
     p.add_argument("--eps", type=float, default=0.01, help="suavizado gravitacional (defecto 0.01)")
@@ -36,6 +36,11 @@ def leer_argumentos(argv=None):
     p.add_argument("--energia", type=int, default=0, help="energía exacta O(N^2) cada K pasos; 0 = no")
     p.add_argument("--salida", help="escribe las aceleraciones iniciales (N x 3)")
     p.add_argument("--final", help="escribe el estado final (N x 7, orden del archivo)")
+    return p
+
+
+def leer_argumentos(argv=None, parser=None):
+    p = parser or crear_parser()
     a = p.parse_args(argv)
     if (a.theta < 0 or a.eps < 0 or a.dt <= 0 or a.pasos < 0 or a.energia < 0 or a.tam_grupo < 1
             or a.lote < 1 or not 1 <= a.prof_max <= MORTON_NIVELES):
@@ -66,7 +71,9 @@ def simular(a, evaluar, encabezado=""):
     inicial = Tiempos()
     inter = calcular_fuerzas(e, a.theta, a.eps, a.prof_max, inicial, evaluar)
     print(f"N = {n}")
-    print(f"octree: {e.arbol.num_nodos} nodos, profundidad {e.arbol.profundidad}, masa raíz {e.arbol.masa[0]:.15g}")
+    if e.arbol is not None:  # con reconstrucción local el árbol está en los trabajadores
+        print(f"octree: {e.arbol.num_nodos} nodos, profundidad {e.arbol.profundidad}, "
+              f"masa raíz {e.arbol.masa[0]:.15g}")
     print(f"interacciones por partícula: promedio {inter.mean():.1f}, máximo {inter.max()} (suma directa: {n - 1})")
     print(f"tiempo lectura: {t_lectura:.4f} s")
     print(f"tiempo claves Morton + ordenamiento: {inicial.orden:.4f} s")

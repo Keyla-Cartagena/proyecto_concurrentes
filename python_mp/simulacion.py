@@ -71,16 +71,26 @@ def calcular_fuerzas(e, theta, eps, prof_max=MORTON_NIVELES, tiempos=None, evalu
     claves = claves[indices]
     t1 = time.perf_counter()
 
-    e.arbol = construir_octree(e.pos, e.masa, claves, origen, lado, prof_max)
-    t2 = time.perf_counter()
-
-    e.acc, interacciones = evaluar(e.arbol, e.pos, e.masa, theta, eps)
+    if getattr(evaluar, "construye_arbol", False):
+        # Estrategia de reconstrucción local: el árbol lo construye cada
+        # proceso trabajador, así que aquí no se construye.
+        e.arbol = None
+        t2 = time.perf_counter()
+        e.acc, interacciones = evaluar(None, e.pos, e.masa, theta, eps,
+                                       datos_arbol=(claves, origen, lado, prof_max))
+    else:
+        e.arbol = construir_octree(e.pos, e.masa, claves, origen, lado, prof_max)
+        t2 = time.perf_counter()
+        e.acc, interacciones = evaluar(e.arbol, e.pos, e.masa, theta, eps)
     t3 = time.perf_counter()
 
     if tiempos is not None:
         tiempos.orden += t1 - t0
         tiempos.arbol += t2 - t1
         tiempos.fuerzas += t3 - t2
+        # Desglose propio de la versión paralela (comunicación, desbalance...)
+        for nombre, valor in getattr(evaluar, "ultimos_tiempos", {}).items():
+            tiempos.extra[nombre] = tiempos.extra.get(nombre, 0.0) + valor
     return interacciones
 
 

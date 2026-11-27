@@ -37,8 +37,9 @@ Una partícula frente a sí misma tiene d = 0 y no suma nada.
 
 import numpy as np
 
-TAM_GRUPO = 16          # partículas por grupo (medido: 8, 16 y 32 dan tiempos parecidos)
-GRUPOS_POR_LOTE = 4     # grupos por lote: lotes chicos caben en caché (medido con N = 200 000)
+TAM_GRUPO = 16          # partículas por grupo (medido: 8, 16 y 32; con 32 escala peor)
+GRUPOS_POR_LOTE = 8     # grupos que se recorren juntos (medido con N = 200 000 y 1 y 8 procesos)
+FUENTES_POR_TRAMO = 512  # fuentes evaluadas a la vez contra un grupo (arreglos de 16 x 512: 64 KB)
 
 
 def expandir_tramos(inicios, fines):
@@ -93,7 +94,8 @@ def listas_de_interaccion(arbol, caja_min, caja_max, g_ini, g_fin, theta):
             np.concatenate(hojas_g), np.concatenate(hojas_n))
 
 
-def aceleraciones_lote(arbol, pos, masa, primer_grupo, ultimo_grupo, theta, eps, tam_grupo):
+def aceleraciones_lote(arbol, pos, masa, primer_grupo, ultimo_grupo, theta, eps, tam_grupo,
+                       fuentes_por_tramo=None):
     """Aceleraciones de las partículas de los grupos [primer_grupo, ultimo_grupo).
 
     Devuelve (acc (k, 3), interacciones (k,)) para esas k partículas."""
@@ -125,32 +127,51 @@ def aceleraciones_lote(arbol, pos, masa, primer_grupo, ultimo_grupo, theta, eps,
     cortes = np.searchsorted(fuente_g, np.arange(num_grupos))
     num_fuentes = np.diff(np.append(cortes, len(fuente_g)))
 
-    # ---- Evaluación: (fuentes, tam_grupo) a la vez ----
-    # Cada fuente s se compara con las tam_grupo partículas de su grupo.
-    # Las operaciones con out= escriben sobre arreglos ya creados: menos
-    # memoria temporal y menos pasadas por la memoria (es la parte más costosa).
-    dx = fuente_pos[:, 0, None] - gx[fuente_g]
-    dy = fuente_pos[:, 1, None] - gy[fuente_g]
-    dz = fuente_pos[:, 2, None] - gz[fuente_g]
-    dist2 = dx * dx
-    dist2 += dy * dy
-    dist2 += dz * dz
-    dist2 += eps * eps
-    # f = m / (dist2 * sqrt(dist2)) = m / (|d|^2 + eps^2)^(3/2)
-    f = np.sqrt(dist2)
-    f *= dist2
-    with np.errstate(divide="ignore"):
-        np.divide(fuente_m[:, None], f, out=f)
-    if eps == 0.0:
-        f[dist2 == 0.0] = 0.0  # la partícula frente a sí misma (sin suavizado)
+    # ---- Evaluación, UN GRUPO A LA VEZ y en tramos de fuentes ----
+    # Medido: evaluar todo el lote junto crea arreglos de varios MB; con 8
+    # procesos a la vez no caben en la caché L3 (16 MB, compartida) y todos
+    # esperan a la memoria. Con un grupo y un tramo de fuentes a la vez, cada
+    # arreglo es de (partículas del grupo) x FUENTES_POR_TRAMO.
+    fx = np.ascontiguousarray(fuente_pos[:, 0])
+    fy = np.ascontiguousarray(fuente_pos[:, 1])
+    fz = np.ascontiguousarray(fuente_pos[:, 2])
+    limites = np.append(cortes, len(fuente_g))
+    acc = np.empty((g_fin[-1] - g_ini[0], 3))
+    eps2 = eps * eps
+    tramo = fuentes_por_tramo or FUENTES_POR_TRAMO
+    for k in range(num_grupos):
+        p = pos[g_ini[k]:g_fin[k]]  # partículas del grupo (t, 3)
+        px, py, pz = p[:, 0, None], p[:, 1, None], p[:, 2, None]
+        ax = np.zeros(len(p))
+        ay = np.zeros(len(p))
+        az = np.zeros(len(p))
+        # Las fuentes del grupo se evalúan en tramos de a lo sumo FUENTES_POR_TRAMO
+        for a in range(limites[k], limites[k + 1], tramo):
+            b = min(a + tramo, limites[k + 1])
+            # Matrices (t, fuentes): fila = partícula del grupo, columna = fuente.
+            # Las operaciones con out= reutilizan los arreglos: menos memoria temporal.
+            dx = fx[a:b] - px
+            dy = fy[a:b] - py
+            dz = fz[a:b] - pz
+            dist2 = dx * dx
+            dist2 += dy * dy
+            dist2 += dz * dz
+            dist2 += eps2
+            # f = m / (dist2 * sqrt(dist2)) = m / (|d|^2 + eps^2)^(3/2)
+            f = np.sqrt(dist2)
+            f *= dist2
+            with np.errstate(divide="ignore"):
+                np.divide(fuente_m[a:b], f, out=f)
+            if eps == 0.0:
+                f[dist2 == 0.0] = 0.0  # la partícula frente a sí misma (sin suavizado)
+            ax += np.multiply(dx, f, out=dx).sum(axis=1)
+            ay += np.multiply(dy, f, out=dy).sum(axis=1)
+            az += np.multiply(dz, f, out=dz).sum(axis=1)
+        fila = g_ini[k] - g_ini[0]
+        acc[fila:fila + len(p), 0] = ax
+        acc[fila:fila + len(p), 1] = ay
+        acc[fila:fila + len(p), 2] = az
 
-    # Sumar las contribuciones de cada grupo (tramos contiguos) -> (G, tam_grupo)
-    ax = np.add.reduceat(np.multiply(dx, f, out=dx), cortes, axis=0)
-    ay = np.add.reduceat(np.multiply(dy, f, out=dy), cortes, axis=0)
-    az = np.add.reduceat(np.multiply(dz, f, out=dz), cortes, axis=0)
-
-    valida = (g_ini[:, None] + np.arange(tam_grupo)) < g_fin[:, None]
-    acc = np.stack([ax[valida], ay[valida], az[valida]], axis=1)
     # Interacciones de cada partícula: las fuentes de su grupo menos ella misma
     interacciones = np.repeat(num_fuentes - 1, g_fin - g_ini)
     return acc, interacciones

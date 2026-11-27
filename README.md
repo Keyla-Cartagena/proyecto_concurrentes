@@ -145,8 +145,10 @@ Solo NumPy, sin ciclos de Python por partícula:
   `TAM_GRUPO` (16) consecutivas en orden Morton; cada grupo recorre el árbol una
   vez (criterio de apertura con la distancia a la caja del grupo) y arma su lista
   de interacción, que se evalúa contra todo el grupo con operaciones de arreglos.
-  Los grupos se procesan de a `GRUPOS_POR_LOTE` (4) y se puede pedir un rango de
-  grupos: así se reparte el trabajo entre procesos.
+  Los grupos se recorren de a `GRUPOS_POR_LOTE` (8) y se evalúan uno a uno, en
+  tramos de `FUENTES_POR_TRAMO` (512) fuentes, para que los arreglos temporales
+  quepan en caché. Se puede pedir un rango de grupos: así se reparte el trabajo
+  entre procesos.
 - `simulacion.py`: las mismas fases que `c_common/simulacion.c` (orden, árbol,
   fuerzas, leapfrog KDK). Recibe la función que calcula las aceleraciones, así
   que la versión con multiprocessing solo cambia esa función.
@@ -159,6 +161,25 @@ python -m benchmarks.fuerzas_python     # tiempos por tamaño de grupo y lote ->
 
 Con θ = 0 el estado final después de 20 pasos coincide con el de `bh_secuencial`
 hasta el redondeo (diferencia máxima de 7·10⁻¹⁴ en velocidad).
+
+### Python con multiprocessing (`python_mp/paralelo.py`, `bh_mp.py`)
+
+Por el GIL se usan procesos. Los trabajadores se crean una vez y calculan las
+fuerzas de bloques de grupos. Cómo recibe cada uno el árbol (`--estrategia`):
+
+- `compartida` (por defecto): el principal copia el árbol a `shared_memory` y los
+  trabajadores leen vistas NumPy sobre esos bloques, sin copiarlo.
+- `local`: se comparten las partículas; cada trabajador reconstruye el árbol.
+- `pipe`: el árbol se serializa con `pickle` y se envía por un Pipe.
+
+Reparto (`--reparto`): `dinamico` (contador compartido con candado, bloques de
+`--bloque` grupos) o `estatico` (un tramo fijo por trabajador). Con cualquier
+número de procesos el resultado es idéntico bit a bit al de un proceso.
+
+```
+python -m python_mp.bh_mp data/generated/plummer_200000.txt --procesos 8
+python -m benchmarks.escalado_python    # 1..16 procesos, 3 estrategias -> escalado_python.csv
+```
 
 ### Pruebas
 

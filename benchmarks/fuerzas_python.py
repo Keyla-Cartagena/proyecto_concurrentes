@@ -18,20 +18,20 @@ from python_mp.morton import calcular_caja, calcular_claves, ordenar_por_clave
 from python_mp.octree import construir_octree
 
 
-def cargar(dist, n):
+def cargar(dist, n, con_velocidades=False):
     ruta = f"data/generated/{dist}_{n}.txt"
     if os.path.exists(ruta):
-        pos, _, masa = leer_particulas(ruta)
+        pos, vel, masa = leer_particulas(ruta)
     else:
-        pos, _, masa = generar(dist, n)
-    return pos, masa
+        pos, vel, masa = generar(dist, n)
+    return (pos, vel, masa) if con_velocidades else (pos, masa)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dist", default="uniforme,dos_cumulos,concentrado,plummer")
     parser.add_argument("--n", type=int, default=200_000)
-    parser.add_argument("--combinaciones", default="8x8,16x4,32x2", help="tam_grupo x grupos_por_lote")
+    parser.add_argument("--combinaciones", default="8x16,16x4,16x8,32x8", help="tam_grupo x grupos_por_lote")
     parser.add_argument("--repeticiones", type=int, default=3)
     parser.add_argument("--theta", type=float, default=0.5)
     parser.add_argument("--eps", type=float, default=0.01)
