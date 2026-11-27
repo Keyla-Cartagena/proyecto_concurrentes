@@ -40,6 +40,7 @@ class Octree:
     com: np.ndarray     # (num_nodos, 3) float64
     centro: np.ndarray  # (num_nodos, 3) float64
     lado: np.ndarray    # (num_nodos,) float64
+    es_hoja: np.ndarray  # (num_nodos,) bool, sin hijos
     profundidad: int    # nivel de la hoja más profunda (raíz = 0)
 
     @property
@@ -137,4 +138,5 @@ def construir_octree(pos, masa, claves, origen, lado_caja, max_profundidad=MORTO
             np.add.at(suma_mr, padre[ids], m[ids, None] * com[ids])
 
     return Octree(hijos=hijos, inicio=inicio, fin=fin, masa=m, com=com,
-                  centro=centro, lado=lado, profundidad=len(primer_id) - 1)
+                  centro=centro, lado=lado, es_hoja=np.all(hijos == -1, axis=1),
+                  profundidad=len(primer_id) - 1)

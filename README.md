@@ -122,14 +122,34 @@ las fuerzas sin recompilar.
 
 El octree se construye en paralelo con `omp task`: la parte de arriba del árbol
 se parte en forma secuencial hasta tramos de a lo sumo `UMBRAL_SUBARBOL` (1024)
-partículas, cada tramo se construye en su propio octree con una task, y luego
-los subárboles se copian uno tras otro al arreglo global. El árbol resultante es
-idéntico (forma y valores) al de la construcción recursiva secuencial. Desde la raíz:
+partículas; una task por tramo cuenta los nodos de su subárbol; una suma de
+prefijos le da a cada subárbol su rango en el arreglo global; y otra task por
+tramo lo construye directamente en ese rango (sin copias). Al final se calculan
+las masas de los nodos de arriba. El árbol resultante es idéntico (forma y
+valores) al de la construcción recursiva secuencial. Desde la raíz:
 
 ```
 bash benchmarks/verificar_hilos.sh     # 1, 2, 4 y 8 hilos: idéntico bit a bit a la secuencial
 bash benchmarks/escalado_openmp.sh     # tiempos por fase con 1..16 hilos -> escalado_openmp.csv
 bash benchmarks/schedule_openmp.sh     # static en bloques vs. static cíclico vs. dynamic
+```
+
+### Python con NumPy (`python_mp/`)
+
+Solo NumPy, sin ciclos de Python por partícula:
+
+- `morton.py`: claves Morton iguales a las de C (`np.argsort` estable).
+- `octree.py`: el mismo árbol plano que C, construido **nivel por nivel**: en el
+  nivel L, una celda empieza donde cambian los primeros 3·L bits de la clave.
+- `fuerzas.py`: **recorrido por grupos**. Las partículas se juntan de a
+  `TAM_GRUPO` (16) consecutivas en orden Morton; cada grupo recorre el árbol una
+  vez (criterio de apertura con la distancia a la caja del grupo) y arma su lista
+  de interacción, que se evalúa contra todo el grupo con operaciones de arreglos.
+  Los grupos se procesan de a `GRUPOS_POR_LOTE` (4) y se puede pedir un rango de
+  grupos: así se reparte el trabajo entre procesos.
+
+```
+python -m benchmarks.fuerzas_python     # tiempos por tamaño de grupo y lote -> fuerzas_python.csv
 ```
 
 ### Pruebas
