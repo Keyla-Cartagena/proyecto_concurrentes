@@ -8,6 +8,14 @@ Uso (desde la raíz del proyecto):
     python -m benchmarks.escalado_python
     python -m benchmarks.escalado_python --dist plummer --procesos 16,24,32 --estrategias compartida \
         --csv benchmarks/resultados/sobresuscripcion_python.csv
+
+Con muchos procesos (48) Windows puede quedarse sin memoria virtual, porque cada
+trabajador es un intérprete con NumPy y su biblioteca BLAS reserva memoria por hilo.
+Las fuerzas no usan BLAS, así que la sobresuscripción se midió con un hilo de BLAS
+por proceso (en PowerShell):
+    $env:OPENBLAS_NUM_THREADS = "1"
+    python -m benchmarks.escalado_python --dist uniforme,plummer,concentrado --procesos 8,16,24,32,48 \
+        --estrategias compartida --sin-base --csv benchmarks/resultados/sobresuscripcion_python.csv
 """
 
 import argparse
