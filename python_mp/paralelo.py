@@ -226,6 +226,11 @@ class ProcesosBH:
         self.ultimos_tiempos = {}
         self.publicados = BloquesPublicados()
 
+        # Cada trabajador importa NumPy, y su biblioteca BLAS (OpenBLAS) reserva memoria
+        # para un hilo por CPU lógica. Con muchos procesos eso agota la memoria virtual
+        # de Windows (falló con 48). Las fuerzas no usan BLAS: un hilo basta. Los hijos
+        # heredan esta variable; setdefault respeta un valor que ya venga de afuera.
+        os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
         ctx = mp.get_context("spawn")  # igual en Windows y Linux
         self.contador = ctx.Value("q", 0)
         self.conexiones, self.trabajadores = [], []

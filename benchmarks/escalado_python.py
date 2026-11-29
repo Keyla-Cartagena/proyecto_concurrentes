@@ -11,9 +11,9 @@ Uso (desde la raíz del proyecto):
 
 Con muchos procesos (48) Windows puede quedarse sin memoria virtual, porque cada
 trabajador es un intérprete con NumPy y su biblioteca BLAS reserva memoria por hilo.
-Las fuerzas no usan BLAS, así que la sobresuscripción se midió con un hilo de BLAS
-por proceso (en PowerShell):
-    $env:OPENBLAS_NUM_THREADS = "1"
+Las fuerzas no usan BLAS, así que se usa un hilo de BLAS por proceso: ProcesosBH
+(python_mp/paralelo.py) fija OPENBLAS_NUM_THREADS=1 antes de crear los trabajadores.
+La sobresuscripción se midió con:
     python -m benchmarks.escalado_python --dist uniforme,plummer,concentrado --procesos 8,16,24,32,48 \
         --estrategias compartida --sin-base --csv benchmarks/resultados/sobresuscripcion_python.csv
 """
