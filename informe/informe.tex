@@ -1,0 +1,433 @@
+% Informe técnico del proyecto final: N cuerpos con Barnes-Hut.
+% Compilar desde esta carpeta:  latexmk -pdf informe.tex   (o pdflatex dos veces)
+% Solo datos medidos: cada número sale de un CSV de benchmarks/resultados/.
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noquoting]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{pgfplots}
+\usepackage[hidelinks]{hyperref}
+\pgfplotsset{compat=1.17}
+\usepgfplotslibrary{groupplots}
+\setlist{itemsep=1pt,topsep=3pt}
+\decimalpoint
+
+% Estilo común de las gráficas: tres distribuciones con los mismos colores en todo el informe
+\pgfplotsset{
+  informe/.style={width=0.62\linewidth,height=5.2cm,grid=major,grid style={gray!25},
+    legend style={font=\footnotesize,draw=none,fill=none},legend cell align=left,
+    tick label style={font=\footnotesize},label style={font=\small},title style={font=\small\bfseries}},
+  uniforme/.style={color=teal!70!black,mark=*,thick},
+  plummer/.style={color=blue!70!black,mark=square*,thick},
+  concentrado/.style={color=orange!85!black,mark=triangle*,thick},
+  cumulos/.style={color=purple!70!black,mark=diamond*,thick},
+}
+
+\title{Simulación de N cuerpos con Barnes-Hut:\\ versiones con OpenMP, Python multiprocessing, MPI y CUDA}
+\author{Keyla Daniela Cartagena Díaz}
+\date{1 de diciembre de 2026}
+
+\begin{document}
+\maketitle
+
+\section*{Resumen}
+
+Se implementó una simulación gravitacional de N cuerpos con el algoritmo de Barnes-Hut, $O(N \log N)$, sobre una base común en C: curva de Morton de 63 bits, octree en arreglos planos, recorrido iterativo con pila explícita e integrador leapfrog KDK. Sobre esa base se construyen las cuatro versiones paralelas que pide el proyecto: Python con multiprocessing, MPI, C con OpenMP y CUDA.
+
+A la fecha están terminadas y verificadas la versión de referencia secuencial, la versión C + OpenMP, la versión Python + multiprocessing y la versión C + MPI:
+\begin{itemize}
+  \item Con $\theta = 0$, Barnes-Hut reproduce la suma directa $O(N^2)$ con error relativo máximo menor a $10^{-12}$.
+  \item Con $\theta = 0.5$, el error de fuerza es de 0.3 a 1.5\,\% (mediana) y de 1 a 2\,\% (percentil 99), según la distribución.
+  \item Con 200\,000 partículas, una evaluación de fuerzas tarda 1.5\,s en la distribución uniforme, frente a unos 25 minutos de la suma directa.
+  \item La versión OpenMP da resultados idénticos bit a bit a la secuencial con 1, 2, 4 y 8 hilos. Alcanza un speedup total de 6.2 a 6.7$\times$ con 8 hilos y de 7.7 a 9.6$\times$ con 16 hilos lógicos.
+  \item La versión Python, solo con NumPy y el árbol en memoria compartida, da resultados idénticos bit a bit con 1, 2, 4 y 8 procesos y es 3.9 a 4.3$\times$ más rápida con 8 procesos. La limita el ancho de banda de memoria, no la comunicación, y más de 16 procesos no cambian el tiempo.
+  \item La versión MPI reparte la curva de Morton por costo y envía a cada proceso solo las celdas que necesita (Locally Essential Tree). Coincide con la secuencial salvo por redondeo y es 4.0 a 4.6$\times$ más rápida con 8 procesos. La limitan las fuerzas, no la comunicación.
+\end{itemize}
+La versión CUDA está en desarrollo. La sección~\ref{sec:cuda} describe su diseño previsto y se completará con mediciones.
+
+\section{Modelo físico}
+
+Cada partícula $i$ tiene posición $\mathbf{r}_i$, velocidad $\mathbf{v}_i$ y masa $m_i$. Con $G = 1$ y un suavizado gravitacional $\varepsilon$, su aceleración es
+\begin{equation}
+\mathbf{a}_i = \sum_{j \neq i} \frac{m_j\,(\mathbf{r}_j - \mathbf{r}_i)}{\left(|\mathbf{r}_j - \mathbf{r}_i|^2 + \varepsilon^2\right)^{3/2}}.
+\end{equation}
+El suavizado acota la fuerza cuando dos partículas se acercan. La energía potencial usa el mismo $\varepsilon$; si no, la energía total no sería una cantidad conservada del sistema que se integra:
+\begin{equation}
+E = \sum_i \tfrac{1}{2} m_i |\mathbf{v}_i|^2 \; - \sum_{i<j} \frac{m_i m_j}{\sqrt{|\mathbf{r}_i - \mathbf{r}_j|^2 + \varepsilon^2}}.
+\end{equation}
+
+\paragraph{Integrador.} Se usa leapfrog en la forma kick-drift-kick (KDK): medio impulso $\mathbf{v} \mathrel{+}= \mathbf{a}\,\Delta t/2$, desplazamiento $\mathbf{x} \mathrel{+}= \mathbf{v}\,\Delta t$, nuevas fuerzas y otro medio impulso. Es de segundo orden, reversible en el tiempo y simpléctico, por lo que el error de energía queda acotado en vez de crecer. Cuesta una sola evaluación de fuerzas por paso, porque las fuerzas del final de un paso son las del comienzo del siguiente.
+
+\paragraph{Parámetros por defecto,} todos modificables por línea de comandos: $\theta = 0.5$, $\varepsilon = 0.01$, $\Delta t = 0.001$, 100 pasos y semilla 42. Las entradas son archivos de N filas $\times$ 7 columnas (\texttt{x y z vx vy vz m}).
+
+\paragraph{Distribuciones de prueba.} Se generan cuatro distribuciones. La uniforme se usa para el desarrollo. Las otras tres desbalancean el trabajo, como anticipa el enunciado para la demostración:
+\begin{itemize}
+  \item \emph{Dos cúmulos:} dos esferas de Plummer con $a = 0.03$ que se acercan a $\pm 0.5$.
+  \item \emph{Concentrado:} 95\,\% de las partículas en un cubo de lado 0.01.
+  \item \emph{Plummer:} una esfera de Plummer con $a = 0.05$.
+\end{itemize}
+
+\section{Algoritmo y estructuras comunes}
+
+Las cuatro versiones comparten el mismo formato de datos y las mismas fases por paso. Así, un mismo árbol plano se puede repartir entre hilos, compartir entre procesos de Python, enviar por MPI o copiar a la GPU sin traducirlo.
+
+\paragraph{Partículas como arreglos.} Se guardan como arreglos contiguos \texttt{pos[3N]}, \texttt{vel[3N]} y \texttt{masa[N]}, no como un objeto por partícula. Esto aprovecha mejor la caché y permite copiar todo en una sola operación de memoria o de comunicación.
+
+\paragraph{Curva de Morton.} Se calcula un cubo global que contiene a todas las partículas. Cada coordenada se cuantiza a 21 bits, y los bits de $x$, $y$, $z$ se entrelazan en una clave de 63 bits. Los 3 bits más altos indican el octante de la raíz, los 3 siguientes el sub-octante, y así hasta el nivel 21. Las partículas se ordenan por clave con radix sort LSD: 8 pasadas de 8 bits, estable y $O(N)$. Con 200\,000 partículas, claves y ordenamiento toman unos 23\,ms en un hilo.
+
+La propiedad clave del orden Morton es que \textbf{toda celda del octree queda como un tramo contiguo $[\textit{inicio}, \textit{fin})$ del arreglo ordenado}. En ella se apoyan la construcción paralela del árbol, la partición del dominio en MPI y la asignación de partículas a warps en CUDA.
+
+\paragraph{Octree plano.} Cada nodo es un entero (0 es la raíz) y sus datos están en arreglos paralelos:
+
+\begin{center}\small
+\begin{tabular}{ll}
+\toprule
+Arreglo & Contenido \\
+\midrule
+\texttt{hijos[8·nodo + o]} & número del hijo en el octante $o$, o $-1$ si está vacío \\
+\texttt{inicio}, \texttt{fin} & tramo de partículas de la celda en el orden Morton \\
+\texttt{masa}, \texttt{com[3]} & masa total y centro de masa \\
+\texttt{centro[3]}, \texttt{lado} & geometría del cubo de la celda \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+La celda se divide recursivamente hasta tener una partícula o llegar a una profundidad máxima configurable (21 por defecto). La masa y el centro de masa se calculan de abajo hacia arriba. Con 200\,000 partículas el árbol tiene unos 300\,000 nodos. Su profundidad varía con la distribución: 12 en la uniforme y 19 en la concentrada.
+
+\paragraph{Recorrido.} Para cada partícula se recorre el árbol con una pila explícita de 256 entradas, sin recursión, como requiere la versión CUDA. Por cada nodo que sale de la pila:
+\begin{enumerate}
+  \item Si es una hoja, se suma la atracción exacta de cada partícula de la hoja, excepto la propia.
+  \item Si no contiene a la partícula y cumple $\textit{lado}/d < \theta$, se aproxima la celda completa por su masa en el centro de masa. La comparación se hace al cuadrado, $s^2 < \theta^2 d^2$, para evitar una raíz.
+  \item En otro caso se abre la celda y se apilan sus hijos.
+\end{enumerate}
+La celda que contiene a la propia partícula siempre se abre. Sin esa regla, con $\theta$ grande una partícula se atraería a sí misma a través del centro de masa de su celda. Con el orden Morton esa prueba se reduce a $\textit{inicio} \le i < \textit{fin}$. El recorrido devuelve además el número de interacciones de cada partícula: es su costo, y sirve de peso para repartir el trabajo en MPI.
+
+\section{Metodología de verificación}
+
+Una versión se considera correcta solo si pasa cuatro criterios. Todos se comprueban con scripts y pruebas automáticas del repositorio, sin inspección manual.
+\begin{enumerate}
+  \item \textbf{Coincidencia con la suma directa.} Una referencia independiente en Python + NumPy calcula las aceleraciones $O(N^2)$ por bloques. Con $\theta = 0$, Barnes-Hut debe coincidir hasta el error de redondeo.
+  \item \textbf{Error de fuerza con $\theta > 0$.} Para cada partícula se calcula el error relativo $|\mathbf{a} - \mathbf{a}_{\mathrm{ref}}| / |\mathbf{a}_{\mathrm{ref}}|$, y se reportan la mediana, el percentil 99 y el máximo. El p99 y el máximo detectan partículas mal tratadas que la mediana esconde.
+  \item \textbf{Conservación de la energía.} La energía total exacta ($O(N^2)$, con el mismo $\varepsilon$) se mide en cada paso. Se reporta el error relativo \textbf{máximo} durante la simulación, no solo el final, porque en distribuciones densas el error oscila y el valor final puede parecer perfecto por casualidad.
+  \item \textbf{Igualdad entre configuraciones paralelas.} Cada versión se ejecuta con 1, 2, 4 y 8 hilos o procesos. En OpenMP se exige igualdad bit a bit con la versión secuencial, tanto en las aceleraciones como en el estado final tras varios pasos.
+\end{enumerate}
+El repositorio incluye 97 pruebas en Python (pytest) y 127 verificaciones en C. Estas cubren las claves Morton, el ordenamiento, la estructura del octree, el recorrido, el integrador y la energía. Las pruebas de C se ejecutan compiladas en secuencial y con OpenMP a 4 hilos; las de MPI, con 1 a 8 procesos.
+
+\section{Correctitud de la versión de referencia}
+
+\paragraph{Fuerzas.} Con $\theta = 0$, el error relativo máximo frente a la suma directa es de $4 \cdot 10^{-14}$ en las cuatro distribuciones ($N = 5000$). Solo difiere el orden de las sumas, así que Barnes-Hut reproduce exactamente la suma directa. Al aumentar $\theta$ el error crece de forma monótona y el costo baja (figura~\ref{fig:theta}). Con 200\,000 partículas uniformes y $\theta = 0.5$, cada partícula hace en promedio 678 interacciones, frente a las 199\,999 de la suma directa. Se adopta $\theta = 0.5$, con una mediana de 0.28 a 1.5\,\% y un percentil 99 de 1.0 a 2.0\,\%.
+
+\begin{figure}[ht]\centering
+\begin{tikzpicture}
+\begin{semilogyaxis}[informe,xlabel={$\theta$ (criterio de apertura)},ylabel={error relativo mediano},
+  xtick={0.3,0.5,0.7,1.0},ymin=5e-4,ymax=1e-1,legend pos=outer north east]
+\addplot[uniforme] coordinates {(0.3,0.000842) (0.5,0.003351) (0.7,0.008548) (1.0,0.022504)};
+\addplot[cumulos] coordinates {(0.3,0.001322) (0.5,0.004866) (0.7,0.009893) (1.0,0.022754)};
+\addplot[concentrado] coordinates {(0.3,0.005678) (0.5,0.014947) (0.7,0.028773) (1.0,0.046405)};
+\addplot[plummer] coordinates {(0.3,0.000791) (0.5,0.002803) (0.7,0.006409) (1.0,0.015861)};
+\draw[dashed,gray] (axis cs:0.5,5e-4) -- (axis cs:0.5,1e-1);
+\legend{Uniforme,Dos cúmulos,Concentrado,Plummer}
+\end{semilogyaxis}
+\end{tikzpicture}
+\caption{Con $\theta = 0.5$ el error mediano de fuerza frente a la suma directa es de 0.3 a 1.5\,\% ($N = 5000$; con $\theta = 0$ es menor a $10^{-13}$). Fuente: \texttt{verificacion\_secuencial.csv}.}
+\label{fig:theta}
+\end{figure}
+
+\paragraph{Energía.} El error de energía tiene dos fuentes que se pueden separar midiendo (figura~\ref{fig:energia}):
+\begin{itemize}
+  \item \emph{Integrador.} Con $\theta = 0$ las fuerzas son exactas y el error baja 4.00 veces al dividir $\Delta t$ entre 2. Es el comportamiento de segundo orden esperado de leapfrog.
+  \item \emph{Aproximación del árbol.} Con $\theta = 0.5$ aparece un piso que no baja con $\Delta t$: unos $5 \cdot 10^{-6}$ en la uniforme y unos 0.5\,\% en Plummer. La fuerza aproximada no es exactamente el gradiente del potencial exacto, y el árbol cambia de un paso al siguiente.
+\end{itemize}
+
+\begin{figure}[ht]\centering
+\begin{tikzpicture}
+\begin{loglogaxis}[informe,xlabel={paso de tiempo $\Delta t$},ylabel={error relativo máximo de energía},
+  xtick={0.00025,0.0005,0.001,0.002},xticklabels={0.00025,0.0005,0.001,0.002},ymin=2e-4,ymax=1,legend pos=outer north east]
+\addplot[concentrado] coordinates {(0.00025,0.002251) (0.0005,0.008662) (0.001,0.03527) (0.002,0.3918)};
+\addplot[concentrado,dashed,mark options={solid}] coordinates {(0.00025,0.0009971) (0.0005,0.00701) (0.001,0.0346) (0.002,0.3982)};
+\addplot[plummer] coordinates {(0.00025,0.0003717) (0.0005,0.001472) (0.001,0.005749) (0.002,0.01754)};
+\addplot[plummer,dashed,mark options={solid}] coordinates {(0.00025,0.006131) (0.0005,0.005312) (0.001,0.005137) (0.002,0.01108)};
+\draw[dotted,gray] (axis cs:0.00025,0.01) -- (axis cs:0.002,0.01);
+\legend{Concentrado $\theta=0$,Concentrado $\theta=0.5$,Plummer $\theta=0$,Plummer $\theta=0.5$}
+\end{loglogaxis}
+\end{tikzpicture}
+\caption{Con fuerzas exactas el error baja como $\Delta t^2$; con $\theta = 0.5$ queda un piso del árbol. En la concentrada, $\Delta t = 0.002$ diverge ($\omega\,\Delta t = 1.95$, cerca del límite 2). La línea punteada es la tolerancia de 1\,\%. $N = 5000$, $t = 0.1$. Fuente: \texttt{energia\_secuencial.csv}.}
+\label{fig:energia}
+\end{figure}
+
+\paragraph{Estabilidad del paso de tiempo.} En un núcleo denso y suavizado, la oscilación más rápida tiene frecuencia $\omega \approx \sqrt{M/\varepsilon^3}$. Leapfrog solo es estable si $\omega\,\Delta t < 2$. En la distribución concentrada, $\omega \approx 975$: con $\Delta t = 0.002$ resulta $\omega\,\Delta t = 1.95$, y la simulación diverge (la energía aumenta un 39\,\%). Por eso $\Delta t = 0.001$ se mantiene por defecto, pero para distribuciones densas se usa $\Delta t \le 0.0005$, que da un error máximo menor al 1\,\%.
+
+\section{Versión C + OpenMP: diseño}
+
+La versión OpenMP compila \textbf{el mismo código fuente} que la secuencial con \texttt{-fopenmp}, que activa las directivas \texttt{\#pragma omp} de los ciclos. Sin esa bandera, el compilador ignora las directivas. Así la física, el árbol y el recorrido están escritos una sola vez, y la versión secuencial sigue siendo la referencia contra la cual se mide.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}l l X@{}}
+\toprule
+Fase & Paralelización & Justificación \\
+\midrule
+Fuerzas (recorrido) & \texttt{parallel for}, \texttt{schedule(runtime)} & Cada partícula lee el árbol, que no cambia, y escribe solo su aceleración: no hay carreras. El reparto (static, dynamic o guided) y el chunk se eligen por línea de comandos. \\
+Caja global & \texttt{reduction(min/max)} & Cada hilo calcula su mínimo y su máximo, y OpenMP los combina al final. \\
+Claves, permutación, kick y drift & \texttt{schedule(static)} & Todas las iteraciones cuestan lo mismo. \\
+Ordenamiento radix & histograma por hilo & Cada hilo cuenta su bloque contiguo. Una suma de prefijos por (valor, hilo) conserva la estabilidad y da a cada hilo posiciones propias, así que coloca su bloque sin carreras. \\
+Construcción del octree & \texttt{omp task} por subárbol & Trabajo irregular y recursivo; ver abajo. \\
+Energía $O(N^2)$ & \texttt{dynamic} con \texttt{reduction(+)} & La fila $i$ tiene $N - i$ pares: el trabajo es triangular. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Balance de carga en las fuerzas.} El costo por partícula varía mucho. En Plummer, con 200\,000 partículas, el promedio es de 1631 interacciones y el máximo de 2174. Además, las partículas de alto costo están juntas en el orden Morton, porque ocupan las mismas regiones densas. Un reparto estático en bloques contiguos asigna a algunos hilos casi solo trabajo caro. Por eso el valor por defecto es \texttt{schedule(dynamic, 64)}: cada hilo toma el siguiente bloque de 64 partículas al terminar el anterior.
+
+\paragraph{Construcción paralela del octree.} El enunciado exige construir el árbol en paralelo, con candados o a partir del orden Morton. Se eligió el orden Morton porque permite construir \textbf{sin candados}. La recursión secuencial numera los nodos con un contador compartido y agranda los arreglos con \texttt{realloc}, así que no se puede paralelizar tal cual. La solución tiene cinco fases:
+\begin{enumerate}
+  \item \emph{Parte superior (secuencial).} Se divide el árbol hasta que cada tramo tenga a lo sumo 1024 partículas. Esos tramos quedan como subárboles pendientes. Con 200\,000 partículas son unos pocos cientos de nodos.
+  \item \emph{Conteo (paralelo).} Una task por subárbol cuenta cuántos nodos tendrá, recorriendo sus claves sin escribir nada.
+  \item \emph{Suma de prefijos (secuencial).} Cada subárbol recibe un rango de números de nodo propio, y los arreglos se reservan una sola vez con el tamaño exacto.
+  \item \emph{Construcción (paralela).} Una task por subárbol lo construye directamente dentro de su rango. Los rangos son disjuntos y no hay \texttt{realloc}, así que no hay carreras.
+  \item \emph{Masas superiores (secuencial).} Se calculan la masa y el centro de masa de los nodos de la parte superior, de abajo hacia arriba.
+\end{enumerate}
+La numeración depende solo del orden Morton, no de qué hilo termina primero. Por eso el árbol, y con él cada fuerza, es \textbf{idéntico con cualquier número de hilos}. Una prueba automática compara nodo a nodo, bit a bit, el árbol paralelo con el recursivo, incluidos casos extremos: profundidad limitada y 5000 partículas en un mismo punto. La versión secuencial conserva la construcción recursiva, que es la más rápida en un solo hilo. Todos los speedups se miden contra ella.
+
+\section{Versión C + OpenMP: escalado y análisis}
+
+Con 8 hilos, el paso completo es de 6.2 a 6.7 veces más rápido que la versión secuencial, con una eficiencia del 78 al 83\,\%. Con 16 hilos lógicos llega a 7.7--9.6$\times$ (figura~\ref{fig:omp}). Cada punto es la mediana de 3 repeticiones de una evaluación completa (orden, árbol y fuerzas) con $N = 200\,000$ y \texttt{schedule(dynamic, 64)}.
+
+\begin{figure}[ht]\centering
+\begin{tikzpicture}
+\begin{axis}[informe,xlabel={hilos},ylabel={speedup},xtick={1,2,4,8,16},ytick={0,4,8,12,16},xmin=0,xmax=17,ymin=0,ymax=16,legend pos=north west]
+\fill[gray!12] (axis cs:8,0) rectangle (axis cs:16,16);
+\addplot[uniforme] coordinates {(1,1.05) (2,1.91) (4,3.73) (8,6.24) (16,7.71)};
+\addplot[plummer] coordinates {(1,0.95) (2,2.03) (4,3.80) (8,6.65) (16,9.56)};
+\addplot[concentrado] coordinates {(1,1.10) (2,2.09) (4,3.81) (8,6.43) (16,8.67)};
+\addplot[dashed,gray,domain=1:16] {x};
+\node[font=\footnotesize,gray,anchor=north west] at (axis cs:8.2,15.5) {hilos lógicos (SMT)};
+\legend{Uniforme,Plummer,Concentrado,ideal}
+\end{axis}
+\end{tikzpicture}
+\caption{Con 8 hilos el paso completo es 6.2--6.7$\times$ más rápido; los hilos lógicos aportan menos. Speedup frente a la secuencial, $N = 200\,000$, $\theta = 0.5$, mediana de 3. Fuente: \texttt{escalado\_openmp.csv}.}
+\label{fig:omp}
+\end{figure}
+
+\paragraph{Por qué la curva se aplana después de 8 hilos.} El procesador tiene 8 núcleos físicos y 16 hilos lógicos (SMT). Del hilo 9 en adelante, cada hilo comparte las unidades de ejecución de su núcleo con otro, así que no aporta un núcleo nuevo. Aun así, pasar de 8 a 16 hilos mejora un 24--44\,\%. El recorrido salta entre nodos que no están contiguos en memoria. El árbol ocupa unos 31\,MB (300\,000 nodos de 104 bytes), más que la caché L3 de 16\,MB, así que muchos accesos esperan a la memoria. SMT aprovecha esas esperas: mientras un hilo espera un dato, el otro usa el núcleo. Además, con un solo hilo activo el procesador sube más su frecuencia (turbo) que con todos los núcleos ocupados, lo que reduce la eficiencia aparente.
+
+\paragraph{Fracción secuencial (Amdahl).} Con 16 hilos, la uniforme escala peor (7.7$\times$) que la concentrada (8.7$\times$) y Plummer (9.6$\times$). Cada partícula uniforme hace menos interacciones, 678 frente a 1631 en Plummer, así que las fases que no escalan pesan más:
+\begin{itemize}
+  \item La fase de orden (caja, claves, radix y permutación) ya es paralela, pero no baja de unos 8\,ms desde 4 hilos. El radix casi no calcula: en cada pasada mueve el arreglo completo con escrituras dispersas, unos 38\,MB en las 8 pasadas. Lo limita el ancho de banda de memoria, no el número de núcleos.
+  \item La parte superior del árbol y la suma de prefijos son secuenciales; el árbol completo tarda unos 5--6\,ms con 16 hilos.
+\end{itemize}
+Con 16 hilos, orden y árbol son el 6.6\,\% del tiempo en la uniforme y el 2.7\,\% en Plummer; con el ordenamiento secuencial eran el 9\,\% y el 4\,\%. Por la ley de Amdahl, una fracción $f$ que no escala limita el speedup a $1/f$.
+
+\paragraph{Construcción del árbol.} La versión paralela con 1 hilo tarda casi lo mismo que la recursiva secuencial: 29--30\,ms frente a 28--29\,ms. El conteo previo es barato. Con 8 hilos baja a 5.5--6.6\,ms, un speedup de 4.3 a 5.2$\times$. Por encima de 8 hilos ya no mejora, porque la parte superior es secuencial y algunos subárboles son más grandes que otros.
+
+\paragraph{Estrategia de reparto.} Se compararon tres repartos de las fuerzas con 8 hilos (figura~\ref{fig:schedule}): \emph{static en bloques} (un tramo contiguo de $N/8$ partículas por hilo), \emph{static cíclico} (bloques de 64 repartidos por turnos) y \emph{dynamic} (cada hilo toma el siguiente bloque de 64 al quedar libre). Los bloques contiguos tardan de 13 a 29\,\% más que dynamic. La diferencia aparece incluso en la uniforme (19\,\%), porque allí también varía el costo por partícula: 678 interacciones en promedio y 1002 como máximo. El static cíclico queda en medio, porque los turnos ya mezclan zonas densas y vacías.
+
+\begin{figure}[ht]\centering
+\begin{tikzpicture}
+\begin{axis}[informe,ybar,bar width=7pt,ylabel={tiempo de fuerzas (s)},ymin=0,ymax=1,
+  symbolic x coords={Uniforme,Plummer,Concentrado,Cumulos},xtick=data,xticklabels={Uniforme,Plummer,Concentrado,Dos cúmulos},enlarge x limits=0.18,
+  legend style={at={(0.5,1.03)},anchor=south,legend columns=3},nodes near coords,nodes near coords style={font=\tiny,rotate=90,anchor=west},
+  every node near coord/.append style={/pgf/number format/fixed,/pgf/number format/precision=2}]
+\addplot[fill=gray!60,draw=gray!60] coordinates {(Uniforme,0.2992) (Plummer,0.8695) (Concentrado,0.7585) (Cumulos,0.8626)};
+\addplot[fill=gray!25,draw=gray!40] coordinates {(Uniforme,0.2884) (Plummer,0.8045) (Concentrado,0.6747) (Cumulos,0.7137)};
+\addplot[fill=blue!60!black,draw=blue!60!black] coordinates {(Uniforme,0.2522) (Plummer,0.7696) (Concentrado,0.5994) (Cumulos,0.6689)};
+\legend{static en bloques,static cíclico (64),dynamic (64)}
+\end{axis}
+\end{tikzpicture}
+\caption{Con 8 hilos, dynamic es el reparto más rápido en las cuatro distribuciones. $N = 200\,000$, $\theta = 0.5$, mediana de 3. Fuente: \texttt{schedule\_openmp.csv}.}
+\label{fig:schedule}
+\end{figure}
+
+\paragraph{Sobresuscripción.} Usar más hilos que los 16 lógicos no acelera la simulación (figura~\ref{fig:sobre}). Con dynamic, el tiempo total con 24, 32, 48 y 64 hilos se mantiene dentro de un 5\,\% del obtenido con 16 hilos en Plummer y en la concentrada, y empeora hasta un 17\,\% en la uniforme. No hay hardware adicional: el sistema operativo turna los hilos sobre las mismas 16 CPU lógicas.
+
+\begin{figure}[ht]\centering
+\begin{tikzpicture}
+\begin{axis}[informe,xlabel={hilos},ylabel={tiempo total (s)},xtick={8,16,24,32,48,64},ymin=0,ymax=1,xmin=4,xmax=66,legend pos=outer north east]
+\fill[gray!12] (axis cs:16,0) rectangle (axis cs:64,1);
+\addplot[uniforme] coordinates {(8,0.264) (16,0.218) (24,0.228) (32,0.236) (48,0.234) (64,0.255)};
+\addplot[uniforme,dashed,mark options={solid,scale=0.7}] coordinates {(8,0.309) (16,0.283) (24,0.279) (32,0.261) (48,0.271) (64,0.271)};
+\addplot[plummer] coordinates {(8,0.804) (16,0.602) (24,0.615) (32,0.589) (48,0.608) (64,0.601)};
+\addplot[plummer,dashed,mark options={solid,scale=0.7}] coordinates {(8,0.914) (16,0.735) (24,0.722) (32,0.703) (48,0.764) (64,0.681)};
+\addplot[concentrado] coordinates {(8,0.608) (16,0.475) (24,0.486) (32,0.478) (48,0.494) (64,0.488)};
+\addplot[concentrado,dashed,mark options={solid,scale=0.7}] coordinates {(8,0.676) (16,0.550) (24,0.563) (32,0.556) (48,0.535) (64,0.596)};
+\legend{Uniforme dynamic,Uniforme static,Plummer dynamic,Plummer static,Concentrado dynamic,Concentrado static}
+\end{axis}
+\end{tikzpicture}
+\caption{Más de 16 hilos no acelera: el tiempo se queda plano (zona gris: más hilos que CPU lógicas). Tiempo de una evaluación completa, $N = 200\,000$, mediana de 3. Fuente: \texttt{sobresuscripcion\_openmp.csv}.}
+\label{fig:sobre}
+\end{figure}
+
+Las fases con barreras son las que más sufren. El ordenamiento radix tiene dos barreras por pasada, 16 en total. Si el sistema operativo suspende un hilo para darle turno a otro, todos los demás esperan en la barrera. Además, la suma de prefijos recorre $256 \times T$ entradas, así que crece con el número de hilos: la fase de orden con dynamic pasa de 9 a 27\,ms en la uniforme, de 20 a 24\,ms en Plummer y de 10 a 24\,ms en la concentrada, de 16 a 64 hilos.
+
+El static en bloques muestra el efecto contrario: mejora al sobresuscribir. En Plummer pasa de 0.716\,s con 16 hilos a 0.644\,s con 64. Con más hilos los bloques son más pequeños, y el sistema operativo, al turnarlos, termina repartiendo la carga como un dynamic de grano grueso. Aun así, el static en bloques tarda de 6 a 30\,\% más que dynamic con cualquier número de hilos.
+
+Las corridas de esta medición varían bastante entre sí: la diferencia entre la más rápida y la más lenta de una misma configuración llega al 20--40\,\% en algunos casos, tanto con 8 hilos como con 64. Por eso cada punto es la mediana de 3 corridas, y las diferencias menores al 5\,\% no se interpretan.
+
+\section{Versión Python + multiprocessing}
+
+\paragraph{Por qué procesos.} En CPython, el GIL deja ejecutar código Python a un solo hilo a la vez, así que esta versión usa procesos de multiprocessing, cada uno con su propio intérprete. Los procesos no comparten memoria: el árbol hay que hacérselo llegar a cada uno, y esa es la decisión que el enunciado pide justificar con mediciones. Por decisión del grupo se usa solo NumPy, la herramienta vista en el curso.
+
+\paragraph{Adaptación a NumPy.} Un ciclo de Python por partícula o por nodo sería cientos de veces más lento que en C, así que dos fases se reorganizan para operar sobre arreglos completos:
+\begin{itemize}
+  \item \emph{Árbol nivel por nivel.} Con las partículas en orden Morton, las celdas del nivel $L$ son los tramos donde coinciden los primeros $3L$ bits de la clave: una comparación de vectores por nivel. El árbol coincide con el de C en número de nodos y profundidad en las cuatro distribuciones (293\,861 a 300\,259 nodos con $N = 200\,000$) y tarda 130--150\,ms, frente a 26--32\,ms en C.
+  \item \emph{Recorrido por grupos.} Cada 16 partículas consecutivas en orden Morton forman un grupo que recorre el árbol una sola vez. El criterio de apertura usa la distancia del centro de masa a la caja del grupo, que es más estricto que el de C: hay 1.7 a 2.3 veces más interacciones con $N = 200\,000$, y con $N = 5000$ la mediana del error baja a 0.05--0.8\,\%, frente a 0.3--1.5\,\% en C. La lista de interacción se evalúa grupo por grupo, en tramos de 512 fuentes.
+\end{itemize}
+
+\paragraph{Verificación.} Con $\theta = 0$ reproduce la suma directa (error máximo de $10^{-14}$), y tras 20 pasos de leapfrog el estado final coincide con el de C hasta $7 \cdot 10^{-14}$. Con 1, 2, 4 y 8 procesos, en las tres estrategias y con reparto estático o dinámico, el resultado es idéntico bit a bit al de un proceso: cada grupo lo calcula completo un solo proceso, siempre en el mismo orden.
+
+\paragraph{Tres formas de llevar el árbol a los procesos.} Los trabajadores se crean una sola vez y atienden todos los pasos. Se midieron las tres estrategias que plantea el enunciado:
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}l X X l@{}}
+\toprule
+Estrategia & Qué recibe cada proceso & Costo de llevar el árbol & Total con 8 procesos (U / P / C) \\
+\midrule
+Memoria compartida & Vistas NumPy sobre bloques de \texttt{shared\_memory} donde el principal copió el árbol & 4\,ms, igual con 1 o 16 procesos & 1.90 / 2.97 / 2.73\,s \\
+Reconstrucción local & Partículas y claves compartidas; cada proceso construye su propio árbol & 130\,ms con 1 proceso; 350--400\,ms con 8 y 770--910\,ms con 16, porque las construcciones compiten entre sí & 2.19 / 3.31 / 2.84\,s \\
+Pipe & El árbol serializado con pickle, enviado a cada proceso & 24\,ms con 1 proceso; 180--190\,ms con 8 y 500--550\,ms con 16, porque el principal envía a uno tras otro & 2.13 / 3.30 / 2.62\,s \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+La memoria compartida tiene un costo pequeño que no crece con el número de procesos, y es la más rápida en la uniforme y en Plummer. En la concentrada el Pipe queda 4\,\% por debajo, dentro de la variación entre corridas. Se adopta la memoria compartida.
+
+\paragraph{Reparto dinámico.} Un contador compartido (\texttt{multiprocessing.Value}) indica el siguiente bloque libre de 16 grupos. Cada trabajador lo lee y lo aumenta dentro del candado del contador; sin él, dos procesos podrían tomar el mismo bloque. Con 8 procesos, el tiempo de cálculo del trabajador más lento y el del más rápido difieren menos del 1\,\%.
+
+\begin{figure}[ht]\centering
+\begin{tikzpicture}
+\begin{axis}[informe,xlabel={procesos},ylabel={speedup},xtick={1,2,4,8,16},ytick={0,2,4,6,8},xmin=0,xmax=17,ymin=0,ymax=8,legend pos=north west]
+\fill[gray!12] (axis cs:8,0) rectangle (axis cs:16,8);
+\addplot[uniforme] coordinates {(1,1.00) (2,1.89) (4,3.02) (8,4.14) (16,4.13)};
+\addplot[plummer] coordinates {(1,1.01) (2,1.88) (4,3.15) (8,4.35) (16,3.66)};
+\addplot[concentrado] coordinates {(1,0.97) (2,1.79) (4,3.08) (8,3.89) (16,3.87)};
+\addplot[dashed,gray,domain=1:8] {x};
+\legend{Uniforme,Plummer,Concentrado,ideal}
+\end{axis}
+\end{tikzpicture}
+\caption{Con 8 procesos la versión Python es 3.9--4.3$\times$ más rápida; más procesos no ayudan. Speedup frente a un proceso, $N = 200\,000$, \texttt{shared\_memory}, reparto dinámico, mediana de 3. Fuente: \texttt{escalado\_python.csv}.}
+\label{fig:python}
+\end{figure}
+
+\paragraph{Por qué escala menos que OpenMP.} El balance es casi perfecto, la comunicación cuesta milisegundos, y el orden Morton y el árbol, que hace el proceso principal, son el 2.6\,\% del tiempo con un proceso: por Amdahl permitirían hasta 6.8$\times$ con 8. Lo que limita es la memoria. Cada operación de NumPy recorre arreglos completos, así que una interacción lee y escribe la memoria unas diez veces, mientras que el ciclo de C la resuelve en registros. Midiendo el mismo octavo del trabajo, cada proceso tarda 1.58\,s cuando corre solo y 3.27\,s cuando corren 8 a la vez. La primera versión evaluaba el lote completo, con arreglos de varios MB que entre 8 procesos superaban la caché L3 de 16\,MB: cada proceso se volvía 3.7 veces más lento y el speedup con 8 era de 2.0--2.2. Evaluar un grupo y un tramo de fuentes a la vez lo subió a 3.9--4.3. Pasar de 8 a 16 procesos no mejora, y en Plummer empeora (de 4.3$\times$ a 3.7$\times$): los hilos lógicos comparten la caché y el ancho de banda que ya están saturados (figura~\ref{fig:python}).
+
+\paragraph{Sobresuscripción.} Con la memoria compartida se midieron de 8 a 48 procesos en una misma sesión ($N = 200\,000$, mediana de 3, tiempo total de una evaluación en segundos):
+
+\begin{center}\small
+\begin{tabular}{lrrrrr}
+\toprule
+Distribución & 8 & 16 & 24 & 32 & 48 \\
+\midrule
+Uniforme & 2.12 & 2.04 & 2.10 & 2.07 & 2.02 \\
+Plummer & 3.43 & 3.36 & 3.38 & 3.39 & 3.39 \\
+Concentrado & 3.19 & 2.79 & 2.77 & 2.86 & 2.77 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Con 24, 32 y 48 procesos el tiempo queda a menos de un 3\,\% del de 16: no hay más hardware, y el sistema operativo turna los procesos sobre las mismas 16 CPU lógicas. A diferencia de OpenMP, tampoco empeora, porque los trabajadores no tienen barreras: solo se sincronizan al tomar un bloque del contador y al entregar el resultado. El reparto dinámico mantiene el balance (el trabajador más lento tarda como mucho un 6\,\% más que el más rápido) y publicar el árbol sigue costando de 5 a 10\,ms. El límite propio de los procesos es la memoria: cada uno es un intérprete completo con NumPy, y el primer intento con 48 falló porque Windows se quedó sin memoria virtual (\guillemotleft el archivo de paginación es demasiado pequeño\guillemotright). Se completó limitando la biblioteca BLAS de NumPy a un hilo por proceso (\texttt{OPENBLAS\_NUM\_THREADS=1}), que el cálculo de fuerzas no usa. Ahora el programa fija ese valor antes de crear los trabajadores, y 48 procesos arrancan sin configurar nada. En esta sesión los tiempos con 8 procesos fueron de 11 a 17\,\% mayores que en la medición de escalado, así que la tabla se compara solo consigo misma.
+
+\section{Versión C + MPI}
+
+Cada proceso tiene solo sus partículas y nadie guarda el árbol completo. Con 8 procesos, un paso es de 4.0 a 4.6 veces más rápido que la versión secuencial, y la comunicación no es lo que limita.
+
+\paragraph{Partición ponderada por costo.} La caja global sale de un \texttt{MPI\_Allreduce} con MIN y MAX, así que es idéntica a la secuencial. Cada proceso calcula las claves Morton de sus partículas y las ordena. Luego se buscan $P - 1$ separadores de la curva tales que cada tramo tenga $1/P$ del costo total, donde el costo de una partícula son sus interacciones en el paso anterior. Los separadores se buscan por bisección sobre el valor de la clave: en cada una de las 64 rondas, cada proceso suma el costo de sus partículas por debajo del candidato y un \texttt{MPI\_Allreduce} junta las sumas. Ningún proceso necesita ver todas las claves. Por último, cada partícula viaja a su dueño con \texttt{MPI\_Alltoallv}. En las pruebas, el costo por proceso queda a menos de 0.04\,\% del ideal con 2 a 8 procesos. Los procesos que reciben la zona densa tienen menos partículas.
+
+\paragraph{Locally Essential Tree.} Cada proceso construye su árbol local con la caja global, así que sus celdas coinciden con las del árbol completo. Con un \texttt{MPI\_Allgather} conoce la caja que encierra las partículas de cada uno de los demás. Para cada proceso $q$ recorre su árbol:
+\begin{itemize}
+  \item si la celda cumple $\textit{lado}/d < \theta$ incluso desde el punto de la caja de $q$ más cercano a su centro de masa, $q$ la usará como una sola masa, y se le envían el centro de masa y la masa;
+  \item si no lo cumple y es una hoja, se envían sus partículas;
+  \item si no, se baja a sus hijos.
+\end{itemize}
+Todos los cuerpos viajan en un solo \texttt{MPI\_Alltoallv}. Cada proceso arma un árbol con sus partículas más los cuerpos recibidos y lo recorre solo para sus partículas, con el mismo código de la versión secuencial. Con $N = 200\,000$ y 8 procesos, cada uno tiene 25\,000 partículas y recibe de 36\,000 a 74\,000 cuerpos remotos, en vez de las 175\,000 partículas de los demás.
+
+\paragraph{Verificación.} Con $\theta = 0$ coincide con la suma directa (p99 $< 10^{-12}$). Con $\theta = 0.5$ da el mismo error que la secuencial: mediana de 0.34\,\% en la uniforme, 0.28\,\% en Plummer y 1.5\,\% en la concentrada ($N = 5000$). Con 1 proceso es idéntica bit a bit a la secuencial. Con 2, 4 y 8, las aceleraciones difieren solo por redondeo ($\le 8 \cdot 10^{-15}$ relativo), porque algunas masas se suman en otro orden, y el número de interacciones es el mismo (678 por partícula en la uniforme y 1631 en Plummer). Tras 10 pasos, el estado final difiere de la secuencial en hasta $2 \cdot 10^{-7}$ (8 procesos, Plummer). La explicación probable, no comprobada paso a paso, es que una celda quedó justo en el límite $\textit{lado}/d = \theta$ y el redondeo decidió abrirla en una versión y no en la otra. La energía en 100 pasos coincide con la secuencial en todas las cifras impresas.
+
+\paragraph{Escalado.} Tiempo por paso de leapfrog con $N = 200\,000$ (mediana de 3 corridas de 3 pasos) y speedup frente a la secuencial:
+
+\begin{center}\small
+\begin{tabular}{lccc}
+\toprule
+Procesos & Uniforme & Plummer & Concentrado \\
+\midrule
+Secuencial & 1.44\,s & 4.82\,s & 4.02\,s \\
+1 & 1.49\,s (0.96$\times$) & 4.71\,s (1.02$\times$) & 3.87\,s (1.04$\times$) \\
+2 & 0.79\,s (1.82$\times$) & 2.61\,s (1.85$\times$) & 2.11\,s (1.91$\times$) \\
+4 & 0.45\,s (3.23$\times$) & 1.50\,s (3.21$\times$) & 1.25\,s (3.21$\times$) \\
+8 & 0.36\,s (4.03$\times$) & 1.10\,s (4.40$\times$) & 0.88\,s (4.60$\times$) \\
+16 & 0.40\,s (3.59$\times$) & 1.42\,s (3.39$\times$) & 0.91\,s (4.41$\times$) \\
+32 & 0.61\,s (2.37$\times$) & 1.42\,s (3.39$\times$) & 1.11\,s (3.62$\times$) \\
+64 & 0.75\,s (1.92$\times$) & 1.73\,s (2.78$\times$) & 1.40\,s (2.86$\times$) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Por qué 4 a 4.6$\times$ con 8 procesos.} Con 8 procesos, partición, árbol local y LET suman como mucho 0.04\,s por paso: el 10\,\% del paso en la uniforme y el 3\,\% en Plummer. El resto son las fuerzas, y en ellas se midieron dos pérdidas. La primera es un desbalance en tiempo: aunque el costo en interacciones está repartido casi exacto, el proceso más rápido termina sus fuerzas de 23 a 25\,\% antes que el más lento. El tiempo de una interacción depende de la región, y el contador de interacciones no lo refleja. La segunda es que incluso el proceso más rápido tarda 1.4 veces lo ideal, secuencial / 8. La hipótesis, sin medir todavía, es la caché: OpenMP recorre un solo árbol compartido, mientras que aquí cada uno de los 8 procesos recorre su propio árbol en la misma caché L3 de 16\,MB. Eso explicaría por qué OpenMP llega a 6.2--6.7$\times$ con el mismo hardware.
+
+\paragraph{Sobresuscripción.} A diferencia de OpenMP, desde 16 procesos el tiempo empeora, y con 64 el speedup baja a 1.9--2.9$\times$. La partición y el LET usan operaciones colectivas en las que todos los procesos esperan al más lento. Con más procesos que CPU lógicas, el sistema operativo los turna, y cada colectiva espera a que le toque al último. Con 64 procesos esas dos fases pasan de 0.04\,s a 0.6--1.2\,s por paso, y las corridas varían hasta 2 veces entre sí (de 0.60 a 1.41\,s en la uniforme).
+
+\section{Versión en desarrollo (CUDA): diseño previsto}
+\label{sec:cuda}
+
+La versión restante reutiliza el formato de datos, la curva de Morton y el árbol plano descritos arriba. Resuelve la dificultad de paralelización que le asigna el enunciado: árbol plano, partículas ordenadas, recorrido sin recursión y poca divergencia. Claves Morton y \texttt{thrust::sort\_by\_key} en la GPU. Recorrido con pila explícita, con hilos consecutivos asignados a partículas consecutivas en el orden Morton para que los warps recorran caminos parecidos. Tiempos por fase con \texttt{cudaEvent} y comprobación con \texttt{compute-sanitizer} (memcheck y racecheck). Esta sección se completará con sus mediciones.
+
+El uso de \texttt{float} en la GPU está respaldado por una medición previa. Calcular las fuerzas en precisión simple en vez de doble produce un error p99 de $2.7 \cdot 10^{-6}$, tres órdenes menor que el error de la aproximación con $\theta = 0.5$.
+
+\section{Entorno experimental y reproducibilidad}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}l X@{}}
+\toprule
+Elemento & Detalle \\
+\midrule
+Procesador & AMD Ryzen 7 6800HS: 8 núcleos físicos, 16 hilos lógicos, 16\,MB de caché L3 \\
+Memoria & 15\,GB de RAM, de los que WSL2 ve 7.4\,GB \\
+Sistema & Windows 11 con WSL 2.5.9 y Ubuntu para C, OpenMP y MPI (Open MPI 5.0.10); Google Colab con GPU T4 para CUDA \\
+Compilación & gcc 15.2 con \texttt{-std=gnu11 -O2}, más \texttt{-fopenmp} en la versión OpenMP \\
+Referencia y pruebas & Python 3.12, NumPy 1.26 y pytest \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Protocolo de medición.} Los datos se copian al disco de Linux (\texttt{/tmp}) antes de medir, porque leer desde \texttt{/mnt/c} es de 4 a 6 veces más lento. Se mide el tiempo de pared con \texttt{CLOCK\_MONOTONIC}, separado por fase. Cada configuración se repite 3 veces y se reporta la mediana. Todas las mediciones se hacen con el portátil (ASUS ROG Strix) conectado a la corriente y en el modo operativo Turbo de Armoury Crate. En batería o en un modo automático, el procesador puede bajar su frecuencia durante la medición.
+
+\paragraph{Reproducibilidad.} Las distribuciones se generan con semilla fija, así que no se versionan los archivos de datos sino el generador. Cada resultado del informe sale de un script del directorio \texttt{benchmarks/}, que escribe un CSV en \texttt{benchmarks/resultados/}:
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{@{}l X@{}}
+\toprule
+Script & Resultado \\
+\midrule
+\texttt{barrido\_theta.sh} & Error de fuerza contra la suma directa para $\theta$ de 0 a 1 \\
+\texttt{energia\_dt.sh} & Error máximo y final de energía para varios $\Delta t$ y $\theta$ \\
+\texttt{verificar\_hilos.sh} & Igualdad bit a bit de OpenMP con 1, 2, 4 y 8 hilos \\
+\texttt{escalado\_openmp.sh} & Tiempo por fase con 1 a 16 hilos \\
+\texttt{schedule\_openmp.sh} & Comparación de estrategias de reparto \\
+\texttt{fuerzas\_python.py} & Fuerzas en NumPy con un proceso según el tamaño de grupo y de lote \\
+\texttt{escalado\_python.py} & Python con 1 a 48 procesos (escalado y sobresuscripción) y las tres estrategias para el árbol \\
+\texttt{verificar\_mpi.sh} & MPI contra la suma directa y la secuencial con 1, 2, 4 y 8 procesos, y energía \\
+\texttt{escalado\_mpi.sh} & MPI con 1 a 64 procesos, tiempo por paso y por fase \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Conclusiones parciales y trabajo pendiente}
+
+\begin{itemize}
+  \item \textbf{El orden Morton es la base de todo el diseño.} Al convertir cada celda en un tramo contiguo, permite construir el árbol en paralelo sin candados y de forma determinista. También es la base de la partición en MPI y de la asignación a warps en CUDA.
+  \item \textbf{El determinismo es una herramienta de verificación.} Como cada partícula suma sus fuerzas en el mismo orden con cualquier número de hilos, se puede exigir igualdad bit a bit en vez de una tolerancia. Cualquier condición de carrera aparecería como una diferencia.
+  \item \textbf{El balance de carga importa más que el número de hilos.} En las distribuciones densas el costo por partícula varía hasta 3 veces y se agrupa en el espacio. El reparto dinámico corrige ese desbalance.
+  \item \textbf{La fracción secuencial ya limita el escalado.} Con 16 hilos, orden y árbol son hasta el 6.6\,\% del tiempo, y el ordenamiento deja de mejorar desde 4 hilos porque lo limita el ancho de banda de memoria.
+  \item \textbf{En Python lo caro es mover datos, no comunicarlos.} Compartir el árbol cuesta 4\,ms, pero NumPy recorre la memoria varias veces por interacción. Con 8 procesos el tráfico satura la caché y la memoria, así que reducir el tamaño de los arreglos temporales ayudó más que cualquier cambio de comunicación.
+  \item \textbf{En MPI la comunicación es barata, pero las colectivas no toleran la sobresuscripción.} Con 8 procesos, partición y LET cuestan menos del 10\,\% del paso. Con 64 procesos, cada colectiva espera al proceso que el sistema operativo tiene en pausa, y el paso tarda el doble.
+  \item \textbf{El paso de tiempo depende de la distribución.} El límite de estabilidad $\omega\,\Delta t < 2$ explica por qué $\Delta t = 0.002$ diverge en un núcleo denso.
+\end{itemize}
+
+\paragraph{Pendiente:} versión CUDA con desglose por fase y \texttt{compute-sanitizer}, y ajustar el informe final a un máximo de seis páginas.
+
+\end{document}
