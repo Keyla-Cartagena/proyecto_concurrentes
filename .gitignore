@@ -10,6 +10,7 @@ secuencial/test_*
 openmp/bh_openmp
 openmp/test_*
 mpi/bh_mpi
+mpi/test_*
 
 # Python
 __pycache__/
