@@ -12,17 +12,18 @@ MPIRUN  = mpirun --oversubscribe
 
 COMUN   = ../c_common/particulas.c ../c_common/parametros.c ../c_common/morton.c ../c_common/octree.c \
           ../c_common/fuerzas.c ../c_common/simulacion.c
-PROPIOS = particion.c
+PROPIOS = particion.c let.c
 
-all: test_particion
+all: test_particion test_let
 
 test_%: ../tests/c/test_%.c $(PROPIOS) $(COMUN) ../c_common/*.h *.h
 	$(CC) $(CFLAGS) $< $(PROPIOS) $(COMUN) -o $@ $(LDLIBS)
 
-test: test_particion
+test: test_particion test_let
 	for p in 1 2 3 4 8; do $(MPIRUN) -np $$p ./test_particion || exit 1; done
+	for p in 1 2 3 4 8; do $(MPIRUN) -np $$p ./test_let || exit 1; done
 
 clean:
-	rm -f test_particion
+	rm -f test_particion test_let
 
 .PHONY: all test clean
