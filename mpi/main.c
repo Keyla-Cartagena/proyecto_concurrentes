@@ -129,11 +129,15 @@ static void imprimir_tiempos(const char *titulo, const TiemposMPI *t) {
            mov = maximo(t->mover);
     long recibidos = t->cuerpos_recibidos;
     MPI_Allreduce(MPI_IN_PLACE, &recibidos, 1, MPI_LONG, MPI_SUM, MPI_COMM_WORLD);
+    /* El proceso más rápido en las fuerzas: si está lejos del máximo, hay desbalance */
+    double fue_min = t->fuerzas;
+    MPI_Allreduce(MPI_IN_PLACE, &fue_min, 1, MPI_DOUBLE, MPI_MIN, MPI_COMM_WORLD);
     if (rango == 0) {
         printf("%s (máximo entre procesos):\n", titulo);
         printf("  partición %.4f s | árbol local %.4f s | LET %.4f s | fuerzas %.4f s | kick+drift %.4f s\n", par,
                arb, let, fue, mov);
         printf("  cuerpos remotos recibidos por proceso (promedio): %.0f\n", (double)recibidos / procesos);
+        printf("  fuerzas en el proceso más rápido: %.4f s\n", fue_min);
     }
 }
 
