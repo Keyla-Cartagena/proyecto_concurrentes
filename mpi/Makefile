@@ -1,5 +1,5 @@
 # Barnes-Hut con MPI en C. Se compila dentro de WSL Ubuntu (Open MPI):
-#   make          compila (por ahora solo las pruebas)
+#   make          compila bh_mpi y las pruebas
 #   make test     corre las pruebas con 1, 2, 3, 4 y 8 procesos
 #   make clean    borra los binarios
 # Con más procesos que núcleos, mpirun necesita --oversubscribe.
@@ -14,7 +14,10 @@ COMUN   = ../c_common/particulas.c ../c_common/parametros.c ../c_common/morton.c
           ../c_common/fuerzas.c ../c_common/simulacion.c
 PROPIOS = particion.c let.c
 
-all: test_particion test_let
+all: bh_mpi test_particion test_let
+
+bh_mpi: main.c $(PROPIOS) $(COMUN) ../c_common/*.h *.h
+	$(CC) $(CFLAGS) main.c $(PROPIOS) $(COMUN) -o $@ $(LDLIBS)
 
 test_%: ../tests/c/test_%.c $(PROPIOS) $(COMUN) ../c_common/*.h *.h
 	$(CC) $(CFLAGS) $< $(PROPIOS) $(COMUN) -o $@ $(LDLIBS)
@@ -24,6 +27,6 @@ test: test_particion test_let
 	for p in 1 2 3 4 8; do $(MPIRUN) -np $$p ./test_let || exit 1; done
 
 clean:
-	rm -f test_particion test_let
+	rm -f bh_mpi test_particion test_let
 
 .PHONY: all test clean
