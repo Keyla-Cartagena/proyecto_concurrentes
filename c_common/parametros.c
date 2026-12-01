@@ -18,7 +18,8 @@ static void uso(const char *programa) {
             "  --prof-max P  profundidad máxima del octree, 1..21 (defecto 21)\n"
             "  --salida A    escribe las aceleraciones iniciales en A (N x 3)\n"
             "  --final A     escribe el estado final en A (N x 7, orden del archivo)\n"
-            "  --energia K   mide la energía (exacta, O(N^2)) cada K pasos; 0 = no\n",
+            "  --energia K   mide la energía (exacta, O(N^2)) cada K pasos; 0 = no\n"
+            "  --bloque B    hilos por bloque en CUDA, 32..1024 (defecto 256)\n",
             programa);
 }
 
@@ -35,6 +36,7 @@ void leer_parametros(int argc, char **argv, Parametros *p) {
     p->schedule = "dynamic";
     p->prof_max = 21;
     p->energia = 0;
+    p->bloque = 256;
 
     static struct option opciones[] = {
         {"theta", required_argument, 0, 't'}, {"eps", required_argument, 0, 'e'},
@@ -42,7 +44,8 @@ void leer_parametros(int argc, char **argv, Parametros *p) {
         {"hilos", required_argument, 0, 'h'}, {"chunk", required_argument, 0, 'c'},
         {"salida", required_argument, 0, 's'}, {"prof-max", required_argument, 0, 'm'},
         {"final", required_argument, 0, 'f'}, {"energia", required_argument, 0, 'g'},
-        {"schedule", required_argument, 0, 'r'}, {"ayuda", no_argument, 0, 'a'},
+        {"schedule", required_argument, 0, 'r'}, {"bloque", required_argument, 0, 'b'},
+        {"ayuda", no_argument, 0, 'a'},
         {0, 0, 0, 0}};
 
     int op;
@@ -59,6 +62,7 @@ void leer_parametros(int argc, char **argv, Parametros *p) {
             case 'f': p->final = optarg; break;
             case 'g': p->energia = atoi(optarg); break;
             case 'r': p->schedule = optarg; break;
+            case 'b': p->bloque = atoi(optarg); break;
             default: uso(argv[0]); exit(op == 'a' ? 0 : 1);
         }
     }
@@ -72,7 +76,7 @@ void leer_parametros(int argc, char **argv, Parametros *p) {
     int schedule_valido = strcmp(p->schedule, "static") == 0 || strcmp(p->schedule, "dynamic") == 0 ||
                           strcmp(p->schedule, "guided") == 0;
     if (p->theta < 0 || p->eps < 0 || p->dt <= 0 || p->pasos < 0 || p->hilos < 1 || p->chunk < 1 || p->prof_max < 1 ||
-        p->prof_max > 21 || p->energia < 0 || !schedule_valido) {
+        p->prof_max > 21 || p->energia < 0 || p->bloque < 32 || p->bloque > 1024 || !schedule_valido) {
         fprintf(stderr, "error: parámetros fuera de rango\n");
         exit(1);
     }

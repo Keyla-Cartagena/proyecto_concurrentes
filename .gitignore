@@ -11,6 +11,7 @@ openmp/bh_openmp
 openmp/test_*
 mpi/bh_mpi
 mpi/test_*
+cuda/bh_cuda
 
 # Python
 __pycache__/

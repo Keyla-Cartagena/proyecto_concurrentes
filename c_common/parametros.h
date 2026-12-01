@@ -16,6 +16,7 @@ typedef struct {
     const char *schedule;  /* reparto de fuerzas en OpenMP: static, dynamic o guided */
     int prof_max;          /* profundidad máxima del octree (1..21) */
     int energia;           /* medir la energía cada tantos pasos; 0 = no medir (es O(N^2)) */
+    int bloque;            /* hilos por bloque de CUDA; lo ignoran las demás versiones */
 } Parametros;
 
 /* Llena `p` con los valores por defecto y luego con lo que venga en argv.
