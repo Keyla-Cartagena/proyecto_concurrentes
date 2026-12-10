@@ -348,24 +348,32 @@ Todos los cuerpos viajan en un solo \texttt{MPI\_Alltoallv}. Cada proceso arma u
 
 \paragraph{Verificación.} Con $\theta = 0$ coincide con la suma directa (p99 $< 10^{-12}$). Con $\theta = 0.5$ da el mismo error que la secuencial: mediana de 0.34\,\% en la uniforme, 0.28\,\% en Plummer y 1.5\,\% en la concentrada ($N = 5000$). Con 1 proceso es idéntica bit a bit a la secuencial. Con 2, 4 y 8, las aceleraciones difieren solo por redondeo ($\le 8 \cdot 10^{-15}$ relativo), porque algunas masas se suman en otro orden, y el número de interacciones es el mismo (678 por partícula en la uniforme y 1631 en Plummer). Tras 10 pasos, el estado final difiere de la secuencial en hasta $2 \cdot 10^{-7}$ (8 procesos, Plummer). La explicación probable, no comprobada paso a paso, es que una celda quedó justo en el límite $\textit{lado}/d = \theta$ y el redondeo decidió abrirla en una versión y no en la otra. La energía en 100 pasos coincide con la secuencial en todas las cifras impresas.
 
-\paragraph{Escalado.} Tiempo por paso de leapfrog con $N = 200\,000$ (mediana de 3 corridas de 3 pasos) y speedup frente a la secuencial:
+\paragraph{Escalado.} La figura~\ref{fig:mpi} muestra el speedup del paso de leapfrog frente a la secuencial y la eficiencia (speedup / procesos). La secuencial tarda 1.44\,s por paso en la uniforme, 4.82\,s en Plummer y 4.02\,s en la concentrada ($N = 200\,000$, mediana de 3 corridas de 3 pasos). Con 8 procesos el paso es de 4.0 a 4.6 veces más rápido, con una eficiencia del 50 al 57\,\%.
 
-\begin{center}\small
-\begin{tabular}{lccc}
-\toprule
-Procesos & Uniforme & Plummer & Concentrado \\
-\midrule
-Secuencial & 1.44\,s & 4.82\,s & 4.02\,s \\
-1 & 1.49\,s (0.96$\times$) & 4.71\,s (1.02$\times$) & 3.87\,s (1.04$\times$) \\
-2 & 0.79\,s (1.82$\times$) & 2.61\,s (1.85$\times$) & 2.11\,s (1.91$\times$) \\
-4 & 0.45\,s (3.23$\times$) & 1.50\,s (3.21$\times$) & 1.25\,s (3.21$\times$) \\
-8 & 0.36\,s (4.03$\times$) & 1.10\,s (4.40$\times$) & 0.88\,s (4.60$\times$) \\
-16 & 0.40\,s (3.59$\times$) & 1.42\,s (3.39$\times$) & 0.91\,s (4.41$\times$) \\
-32 & 0.61\,s (2.37$\times$) & 1.42\,s (3.39$\times$) & 1.11\,s (3.62$\times$) \\
-64 & 0.75\,s (1.92$\times$) & 1.73\,s (2.78$\times$) & 1.40\,s (2.86$\times$) \\
-\bottomrule
-\end{tabular}
-\end{center}
+\begin{figure}[ht]\centering
+\begin{tikzpicture}
+\begin{axis}[informe,width=0.49\linewidth,xlabel={procesos},ylabel={speedup},xmode=log,log basis x=2,
+  xtick={1,2,4,8,16,32,64},xticklabels={1,2,4,8,16,32,64},ytick={0,2,4,6,8},xmin=0.8,xmax=80,ymin=0,ymax=8,legend pos=north west]
+\fill[gray!12] (axis cs:8,0) rectangle (axis cs:16,8);
+\fill[gray!25] (axis cs:16,0) rectangle (axis cs:80,8);
+\addplot[uniforme] coordinates {(1,0.96) (2,1.82) (4,3.23) (8,4.03) (16,3.59) (24,3.32) (32,2.37) (48,1.78) (64,1.92)};
+\addplot[plummer] coordinates {(1,1.02) (2,1.85) (4,3.21) (8,4.40) (16,3.39) (24,3.13) (32,3.39) (48,2.99) (64,2.78)};
+\addplot[concentrado] coordinates {(1,1.04) (2,1.91) (4,3.21) (8,4.60) (16,4.41) (24,3.19) (32,3.62) (48,2.96) (64,2.86)};
+\addplot[dashed,gray,domain=1:8,samples=8] {x};
+\legend{Uniforme,Plummer,Concentrado,ideal}
+\end{axis}
+\end{tikzpicture}\hfill
+\begin{tikzpicture}
+\begin{axis}[informe,width=0.49\linewidth,xlabel={procesos},ylabel={eficiencia (\%)},xtick={1,2,4,8,16},xmin=0,xmax=17,ymin=0,ymax=110,ytick={0,25,50,75,100}]
+\fill[gray!12] (axis cs:8,0) rectangle (axis cs:16,110);
+\addplot[uniforme] coordinates {(1,96) (2,91) (4,81) (8,50) (16,22)};
+\addplot[plummer] coordinates {(1,102) (2,92) (4,80) (8,55) (16,21)};
+\addplot[concentrado] coordinates {(1,104) (2,95) (4,80) (8,57) (16,28)};
+\end{axis}
+\end{tikzpicture}
+\caption{Con 8 procesos la versión MPI es 4.0--4.6$\times$ más rápida (eficiencia 50--57\,\%); con más procesos el paso se vuelve más lento. Zona gris clara: hilos lógicos (SMT); zona gris oscura: más procesos que CPU lógicas. Speedup y eficiencia frente a la secuencial, $N = 200\,000$, $\theta = 0.5$, mediana de 3. Fuente: \texttt{escalado\_mpi.csv} y \texttt{sobresuscripcion\_mpi.csv}.}
+\label{fig:mpi}
+\end{figure}
 
 \paragraph{Por qué 4 a 4.6$\times$ con 8 procesos.} Con 8 procesos, partición, árbol local y LET suman como mucho 0.04\,s por paso: el 10\,\% del paso en la uniforme y el 3\,\% en Plummer. El resto son las fuerzas, y en ellas se midieron dos pérdidas. La primera es un desbalance en tiempo: aunque el costo en interacciones está repartido casi exacto, el proceso más rápido termina sus fuerzas de 23 a 25\,\% antes que el más lento. El tiempo de una interacción depende de la región, y el contador de interacciones no lo refleja. La segunda es que incluso el proceso más rápido tarda 1.4 veces lo ideal, secuencial / 8. La hipótesis, sin medir todavía, es la caché: OpenMP recorre un solo árbol compartido, mientras que aquí cada uno de los 8 procesos recorre su propio árbol en la misma caché L3 de 16\,MB. Eso explicaría por qué OpenMP llega a 6.2--6.7$\times$ con el mismo hardware.
 
