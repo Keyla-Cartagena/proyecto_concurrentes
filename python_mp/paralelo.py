@@ -34,6 +34,7 @@ proceso cuesta decenas de milisegundos (en Windows arranca un intérprete nuevo)
 import multiprocessing as mp
 import os
 import pickle
+import sys
 import time
 from multiprocessing import shared_memory
 
@@ -102,12 +103,22 @@ class BloquesAbiertos:
         nombre, forma, tipo = descriptor
         shm = self.abiertos.get(nombre)
         if shm is None:
-            shm = shared_memory.SharedMemory(name=nombre)
-            if os.name != "nt":
-                # En Linux el "resource tracker" borraría el bloque al terminar
-                # este proceso; el dueño es el proceso principal.
-                from multiprocessing import resource_tracker
-                resource_tracker.unregister(shm._name, "shared_memory")
+            # En Linux, el "resource tracker" anota cada bloque abierto para
+            # borrarlo cuando el proceso termine. Pero el dueño del bloque es el
+            # proceso principal: el trabajador solo lo usa. Además, todos los
+            # procesos comparten el mismo tracker, así que si el trabajador
+            # quita la anotación, el principal ya no la encuentra al hacer
+            # unlink() e imprime "KeyError: '/psm_...'".
+            # Desde Python 3.13, track=False abre el bloque sin anotarlo.
+            # En Windows no hay tracker: el sistema borra el bloque cuando
+            # ningún proceso lo tiene abierto.
+            if sys.version_info >= (3, 13):
+                shm = shared_memory.SharedMemory(name=nombre, track=False)
+            else:
+                shm = shared_memory.SharedMemory(name=nombre)
+                if os.name != "nt":
+                    from multiprocessing import resource_tracker
+                    resource_tracker.unregister(shm._name, "shared_memory")
             self.abiertos[nombre] = shm
         return np.ndarray(forma, np.dtype(tipo), buffer=shm.buf)
 

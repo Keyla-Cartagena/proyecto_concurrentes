@@ -113,7 +113,7 @@ make -C secuencial && make -C openmp && make -C mpi            # compila las tre
 mpirun -np 8 ./mpi/bh_mpi  data/generated/plummer_20000.txt --pasos 10
 ```
 
-La versión Python se corre en Windows (PowerShell), desde la raíz:
+La versión Python corre igual en Windows (PowerShell) o en WSL; las mediciones se hicieron en Windows:
 
 ```
 python -m python_mp.bh_mp data/generated/plummer_20000.txt --pasos 10 --procesos 8
@@ -389,8 +389,5 @@ También se puede subir la carpeta `informe/` a Overleaf.
 - **Un script `.sh` falla con `$'\r'`:** el archivo tiene finales de línea de
   Windows. El repositorio fuerza LF con `.gitattributes`; si un editor los
   cambió, convertirlo con `dos2unix`.
-- **Python multiprocessing en WSL imprime `KeyError: '/psm_...'` al terminar:** son
-  avisos del `resource_tracker` de Python en Linux sobre la memoria compartida;
-  el resultado es correcto. Las mediciones de Python se hicieron en Windows.
 - **La energía diverge en la distribución `concentrado`:** el dt es muy grande
   para esa densidad (ver la nota sobre el paso de tiempo); usar `--dt 0.0005`.
