@@ -10,7 +10,7 @@ secuencial de referencia y cuatro versiones paralelas:
 | OpenMP | `openmp/` | C + OpenMP | WSL Ubuntu | verificada y medida |
 | Python | `python_mp/` | Python + NumPy + multiprocessing | Windows o WSL | verificada y medida |
 | MPI | `mpi/` | C + Open MPI | WSL Ubuntu | verificada y medida |
-| CUDA | `cuda/` | CUDA + Thrust | Google Colab (GPU T4) | código listo; falta medir en la T4 |
+| CUDA | `cuda/` | CUDA + Thrust | Google Colab (GPU T4) | verificada y medida |
 
 Resultados principales: N = 200 000, θ = 0.5, mediana de 3 corridas, en un Ryzen 7
 6800HS con 8 núcleos y 16 hilos lógicos. Todos salen de los CSV de
@@ -21,6 +21,7 @@ Resultados principales: N = 200 000, θ = 0.5, mediana de 3 corridas, en un Ryze
 | OpenMP | 6.2 a 6.7× | secuencial en C | `escalado_openmp.csv` |
 | Python multiprocessing | 3.9 a 4.3× | Python con 1 proceso | `escalado_python.csv` |
 | MPI | 4.0 a 4.6× | secuencial en C | `escalado_mpi.csv` |
+| CUDA (T4, no usa hilos de CPU) | 55 a 80× | secuencial en la CPU de Colab | `escalado_cuda.csv` |
 
 ## Índice
 
